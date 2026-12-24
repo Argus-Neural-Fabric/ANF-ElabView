@@ -123,6 +123,7 @@
     "abs.nestedCount": "{count} nested",
     "abs.createHierFromSel": "Group Selected Modules ({count})",
     "abs.createBusFromSel": "Bundle Selected Nets ({count})",
+    "abs.deleteAria": "Delete",
 
     "ctx.commonActions": "Common actions ({count} selected)",
     "ctx.expandNode": "Expand Module",

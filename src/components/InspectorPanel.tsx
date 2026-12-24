@@ -342,7 +342,7 @@ export function InspectorPanel() {
                           <button
                             className="icon-btn"
                             onClick={() => dispatch({ type: 'DELETE_RULE', id: r.id })}
-                            aria-label="Delete rule"
+                            aria-label={t('abs.deleteAria')}
                           >
                             <Trash2 size={12} />
                           </button>
@@ -392,7 +392,7 @@ export function InspectorPanel() {
                           <button
                             className="icon-btn"
                             onClick={() => dispatch({ type: 'DELETE_VIRTUAL_HIER', id: vh.id })}
-                            aria-label="Delete virtual hierarchy"
+                            aria-label={t('abs.deleteAria')}
                           >
                             <Trash2 size={12} />
                           </button>
@@ -457,7 +457,7 @@ export function InspectorPanel() {
                             <button
                               className="icon-btn"
                               onClick={() => dispatch({ type: 'DELETE_CUSTOM_BUS', id: bus.id })}
-                              aria-label="Delete custom bus"
+                              aria-label={t('abs.deleteAria')}
                             >
                               <Trash2 size={12} />
                             </button>
@@ -526,7 +526,7 @@ export function InspectorPanel() {
                         <button
                           className="icon-btn"
                           onClick={() => dispatch({ type: 'DELETE_SIGNAL_SET', id: ss.id })}
-                          aria-label="Delete signal set"
+                          aria-label={t('abs.deleteAria')}
                         >
                           <Trash2 size={12} />
                         </button>

@@ -123,6 +123,7 @@
     "abs.nestedCount": "{count} 子总线",
     "abs.createHierFromSel": "编组已选模块 ({count})",
     "abs.createBusFromSel": "打包已选信号 ({count})",
+    "abs.deleteAria": "删除",
 
     "ctx.commonActions": "共有操作（已选 {count} 项）",
     "ctx.expandNode": "展开模块",
