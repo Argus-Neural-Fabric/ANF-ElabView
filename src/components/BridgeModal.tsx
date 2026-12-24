@@ -67,6 +67,7 @@ export function BridgeModal() {
   const [mode, setMode] = useState<'file' | 'inline'>('inline');
   const [filelistPath, setFilelistPath] = useState('bridge/examples/tiny_systolic.sv');
   const [svCode, setSvCode] = useState(SAMPLE_SV);
+  const [definesText, setDefinesText] = useState('{}');
   const [paramText, setParamText] = useState('{"ROWS": 2, "COLS": 3, "DATA_W": 16}');
 
   const [checking, setChecking] = useState(false);
@@ -100,10 +101,15 @@ export function BridgeModal() {
   const handleElaborate = async () => {
     setElabError(null);
     let overrides: Record<string, number | string> = {};
+    let defines: Record<string, string> = {};
     try {
       const parsed: unknown = paramText.trim() ? JSON.parse(paramText) : {};
       if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
         overrides = parsed as Record<string, number | string>;
+      }
+      const parsedDef: unknown = definesText.trim() ? JSON.parse(definesText) : {};
+      if (typeof parsedDef === 'object' && parsedDef !== null && !Array.isArray(parsedDef)) {
+        defines = parsedDef as Record<string, string>;
       }
     } catch (err) {
       setElabError(err instanceof Error ? err.message : String(err));
@@ -117,6 +123,7 @@ export function BridgeModal() {
         topModule: topModule.trim(),
         filelistPath: mode === 'file' ? filelistPath.trim() : undefined,
         svCode: mode === 'inline' ? svCode : undefined,
+        defines,
         parameterOverrides: overrides,
       }
     );
@@ -201,16 +208,16 @@ export function BridgeModal() {
             className={`seg-btn ${mode === 'file' ? 'active' : ''}`}
             onClick={() => setMode('file')}
           >
-            {t('bridge.modeFile')}
+            {t('bridge.modePath')}
           </button>
         </div>
 
         {mode === 'file' ? (
           <div className="insp-kv">
-            <span className="insp-label">{t('bridge.filelistLabel')}</span>
+            <span className="insp-label">{t('bridge.modePath')}</span>
             <input
               className="text-input"
-              placeholder={t('bridge.filelistPlaceholder')}
+              placeholder={t('bridge.pathPlaceholder')}
               value={filelistPath}
               onChange={(e) => setFilelistPath(e.target.value)}
             />
@@ -239,6 +246,17 @@ export function BridgeModal() {
             />
           </div>
         )}
+
+        <div className="insp-kv">
+          <span className="insp-label">{t('bridge.definesLabel')}</span>
+          <input
+            className="text-input"
+            style={{ fontFamily: 'var(--font-mono)' }}
+            placeholder='{"SYNTHESIS": "1"}'
+            value={definesText}
+            onChange={(e) => setDefinesText(e.target.value)}
+          />
+        </div>
 
         <div className="insp-kv">
           <span className="insp-label">{t('bridge.paramOverridesLabel')}</span>

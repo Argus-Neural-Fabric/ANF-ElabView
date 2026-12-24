@@ -571,6 +571,7 @@ function finalizeNode(
     hasChildren: draft.hasChildren,
     isCollapsed: draft.isCollapsed,
     isLeaf: !draft.hasChildren,
+    isBlackbox: draft.mod.isBlackbox,
     rect,
     collapseBtnRect,
     paramPillRect,

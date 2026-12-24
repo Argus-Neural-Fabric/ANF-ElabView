@@ -38,6 +38,7 @@ class ElaborateRequest(BaseModel):
     topModule: str = Field(..., min_length=1)
     filelistPath: str | None = None
     files: list[str] | None = None
+    includeDirs: list[str] = Field(default_factory=list)
     svCode: str | None = None
     defines: dict[str, str] = Field(default_factory=dict)
     parameterOverrides: dict[str, int | str] = Field(default_factory=dict)
@@ -59,48 +60,31 @@ def initial_design() -> dict[str, Any]:
     return {"hasInitial": True, "design": INITIAL_IR}
 
 
-def _resolve_filelist(filelist_path: str) -> list[str]:
-    p = Path(filelist_path)
-    if not p.exists():
-        raise FileNotFoundError(f"Path not found: {filelist_path}")
-    if p.suffix.lower() in (".sv", ".v", ".svh", ".vh"):
-        return [str(p)]
-    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-    files: list[str] = []
-    for raw in lines:
-        line = raw.strip()
-        if not line or line.startswith("//") or line.startswith("#") or line.startswith("+"):
-            continue
-        candidate = Path(line)
-        if not candidate.is_absolute():
-            candidate = p.parent / candidate
-        files.append(str(candidate))
-    return files
-
-
 @app.post("/api/v1/elaborate")
 def elaborate(req: ElaborateRequest) -> dict[str, Any]:
     try:
-        file_list: list[str] | None = None
         if req.svCode and req.svCode.strip():
             return elaborate_to_ir(
                 top_module=req.topModule,
                 sv_code=req.svCode,
                 parameter_overrides=req.parameterOverrides,
                 defines=req.defines,
+                include_dirs=req.includeDirs,
             )
+        input_paths: list[str]
         if req.files:
-            file_list = req.files
+            input_paths = req.files
         elif req.filelistPath:
-            file_list = _resolve_filelist(req.filelistPath)
+            input_paths = [req.filelistPath]
         else:
-            raise ValueError("Provide either svCode, files, or filelistPath.")
+            raise ValueError("Provide either svCode, files, or filelistPath (file, .f, or directory).")
 
         return elaborate_to_ir(
             top_module=req.topModule,
-            files=file_list,
+            files=input_paths,
             parameter_overrides=req.parameterOverrides,
             defines=req.defines,
+            include_dirs=req.includeDirs,
         )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

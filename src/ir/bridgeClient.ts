@@ -21,6 +21,7 @@ export interface ElaborateRequest {
   topModule: string;
   filelistPath?: string;
   files?: string[];
+  includeDirs?: string[];
   svCode?: string;
   defines?: Record<string, string>;
   parameterOverrides: Record<string, number | string>;

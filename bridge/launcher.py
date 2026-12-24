@@ -45,9 +45,11 @@ def main() -> None:
         prog="anf-elabview",
         description="ANF-ElabView portable RTL visualization server with embedded pyslang",
     )
-    parser.add_argument("files", nargs="*", help="Optional SystemVerilog/Verilog files to elaborate on startup")
+    parser.add_argument("files", nargs="*", help="Optional SV/V files, directories, or .f filelists (strictly read-only)")
     parser.add_argument("--top", dest="top_module", default=None, help="Top module name")
     parser.add_argument("-P", dest="params", action="append", default=[], help="Parameter override NAME=VALUE")
+    parser.add_argument("-D", dest="defines", action="append", default=[], help="Preprocessor define NAME[=VALUE]")
+    parser.add_argument("-I", dest="incdirs", action="append", default=[], help="Additional include directory")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="Port number (default: 8765)")
     parser.add_argument("--no-browser", action="store_true", help="Do not open a web browser automatically")
@@ -55,13 +57,23 @@ def main() -> None:
 
     if args.files:
         overrides: dict[str, Any] = _parse_overrides(args.params)
+        defines: dict[str, str] = {}
+        for item in args.defines:
+            if "=" in item:
+                k, v = item.split("=", 1)
+                defines[k.strip()] = v.strip()
+            elif item.strip():
+                defines[item.strip()] = "1"
         ir = elaborate_to_ir(
             top_module=args.top_module,
             files=args.files,
             parameter_overrides=overrides,
+            defines=defines,
+            include_dirs=args.incdirs,
         )
         set_initial_ir(ir)
-        print(f"Pre-elaborated '{ir['designName']}' ({len(ir['nets'])} nets)")
+        diag = ir.get("metadata", {}).get("diagnostics", {})
+        print(f"Pre-elaborated '{ir['designName']}' ({len(ir['nets'])} nets, {diag.get('blackboxCount', 0)} blackboxes)")
 
     static_dir = mount_frontend_if_available()
     url = f"http://{args.host}:{args.port}/"

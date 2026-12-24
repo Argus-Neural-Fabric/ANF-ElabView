@@ -61,6 +61,7 @@ export interface NodeLayout {
   hasChildren: boolean;
   isCollapsed: boolean;
   isLeaf: boolean;
+  isBlackbox?: boolean;
   rect: Rect;
   collapseBtnRect?: Rect;
   paramPillRect?: Rect;

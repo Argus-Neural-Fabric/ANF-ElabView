@@ -85,6 +85,8 @@ export interface ModuleInstance {
   path: string;
   name: string;
   moduleName: string;
+  /** True for unresolved vendor primitives / blackboxes (e.g. xpm_memory_sdpram, DSP48E2). */
+  isBlackbox?: boolean;
   arrayCoords?: ArrayCoords;
   params: ParamDecl[];
   ports: PortDecl[];
@@ -127,6 +129,12 @@ export interface DesignIR {
     elaboratedAt?: string;
     demoId?: string;
     description?: string;
+    diagnostics?: {
+      errorCount: number;
+      warningCount: number;
+      blackboxCount: number;
+      blackboxes: string[];
+    };
   };
 }
 

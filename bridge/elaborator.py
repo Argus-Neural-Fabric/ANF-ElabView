@@ -13,6 +13,151 @@ import pyslang
 CLK_RST_RE = re.compile(r"(?:^|_)(?:clk|clock|rst|reset)(?:$|_|n$)", re.IGNORECASE)
 FEEDBACK_RE = re.compile(r"(?:ready|ack|stall|fb|back|resp|bp_)", re.IGNORECASE)
 GEN_INDEX_RE = re.compile(r"\[(\d+)\]")
+PRIM_OUT_RE = re.compile(r"(?:^dout|^q$|^out|^rdata|sbiterr|dbiterr|locked|_o$|^valid_o)", re.IGNORECASE)
+PRIM_INOUT_RE = re.compile(r"(?:^inout|_io$)", re.IGNORECASE)
+
+
+def _modport_to_port_direction(modport_name: str | None) -> str:
+    """Maps common SV interface modport names to left (input) / right (output) visual sides."""
+    if not modport_name:
+        return "input"
+    low = modport_name.lower()
+    if any(k in low for k in ("master", "initiator", "src", "tx", "drv", "write_m", "read_m")):
+        return "output"
+    return "input"
+
+
+def _infer_blackbox_port_dir(port_name: str) -> str:
+    if PRIM_INOUT_RE.search(port_name):
+        return "inout"
+    if PRIM_OUT_RE.search(port_name):
+        return "output"
+    return "input"
+
+
+def collect_sources(
+    paths: list[str],
+    initial_defines: dict[str, str] | None = None,
+    initial_include_dirs: list[str] | None = None,
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """
+    Strictly READ-ONLY collector accepting any mix of directories, `.f` filelists, and `.sv`/`.v` files.
+    - Directories are scanned recursively and sorted with `pkg/` -> `if/` -> remaining RTL order.
+    - `.f` filelists support `+incdir+<dir>`, `+define+K[=V]`, `-D K[=V]`, `-f <nested.f>`, and comments.
+    Returns `(ordered_sv_files, include_dirs, merged_defines)`.
+    """
+    sv_files: list[str] = []
+    seen_files: set[Path] = set()
+    include_dirs: list[str] = list(initial_include_dirs or [])
+    seen_inc: set[Path] = {Path(d).resolve() for d in include_dirs}
+    defines: dict[str, str] = dict(initial_defines or {})
+    visited_filelists: set[Path] = set()
+
+    def _add_file(p: Path) -> None:
+        rp = p.resolve()
+        if rp not in seen_files and p.is_file():
+            seen_files.add(rp)
+            sv_files.append(str(p))
+
+    def _add_inc(p: Path) -> None:
+        rp = p.resolve()
+        if rp not in seen_inc and p.is_dir():
+            seen_inc.add(rp)
+            include_dirs.append(str(p))
+
+    def _parse_define(expr: str) -> None:
+        if "=" in expr:
+            k, v = expr.split("=", 1)
+            defines[k.strip()] = v.strip()
+        elif expr.strip():
+            defines[expr.strip()] = "1"
+
+    def _process_filelist(fl: Path) -> None:
+        rfl = fl.resolve()
+        if rfl in visited_filelists or not fl.is_file():
+            return
+        visited_filelists.add(rfl)
+        base = fl.parent
+        tokens = fl.read_text(encoding="utf-8", errors="replace").splitlines()
+        for raw in tokens:
+            # Strip // and # comments
+            line = raw.split("//", 1)[0].split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            i = 0
+            while i < len(parts):
+                tok = parts[i]
+                if tok.startswith("+incdir+"):
+                    for d in tok[len("+incdir+"):].split("+"):
+                        if not d:
+                            continue
+                        cand = Path(d) if Path(d).is_absolute() else base / d
+                        _add_inc(cand)
+                elif tok.startswith("+define+"):
+                    for d in tok[len("+define+"):].split("+"):
+                        _parse_define(d)
+                elif tok == "-D" and i + 1 < len(parts):
+                    _parse_define(parts[i + 1])
+                    i += 1
+                elif tok.startswith("-D") and len(tok) > 2:
+                    _parse_define(tok[2:])
+                elif tok in ("-f", "-F") and i + 1 < len(parts):
+                    nested = Path(parts[i + 1])
+                    if not nested.is_absolute():
+                        nested = base / nested
+                    _process_filelist(nested)
+                    i += 1
+                elif tok.startswith("-"):
+                    # Ignore simulator-specific flags safely
+                    pass
+                else:
+                    cand = Path(tok) if Path(tok).is_absolute() else base / tok
+                    if cand.is_dir():
+                        _process_dir(cand)
+                    elif cand.suffix.lower() in (".f", ".vc"):
+                        _process_filelist(cand)
+                    elif cand.suffix.lower() in (".sv", ".v", ".svh", ".vh"):
+                        _add_file(cand)
+                i += 1
+
+    def _process_dir(d: Path) -> None:
+        if not d.is_dir():
+            return
+        for p in sorted(d.rglob("*")):
+            if not p.is_file():
+                continue
+            suf = p.suffix.lower()
+            if suf in (".sv", ".v"):
+                _add_file(p)
+                _add_inc(p.parent)
+            elif suf in (".svh", ".vh"):
+                _add_inc(p.parent)
+
+    for raw_path in paths:
+        p = Path(raw_path)
+        if not p.exists():
+            raise FileNotFoundError(f"Source path not found: {raw_path}")
+        if p.is_dir():
+            _process_dir(p)
+        elif p.suffix.lower() in (".f", ".vc"):
+            _process_filelist(p)
+        else:
+            _add_file(p)
+            _add_inc(p.parent)
+
+    # Sort packages and interfaces ahead of RTL modules for clean elaboration order
+    def _sort_key(fpath: str) -> tuple[int, str]:
+        norm = fpath.replace("\\", "/").lower()
+        name = Path(norm).name
+        if "/pkg/" in norm or name.endswith("_pkg.sv") or name.endswith("_pkg.v"):
+            return (0, norm)
+        if "/if/" in norm or name.endswith("_if.sv") or name.endswith("_if.v"):
+            return (1, norm)
+        return (2, norm)
+
+    sv_files.sort(key=_sort_key)
+    return sv_files, include_dirs, defines
 
 
 def _is_clk_or_rst(name: str) -> bool:
@@ -259,16 +404,21 @@ def _walk_body_children(
     body: Any,
     parent_path: str,
     prefix_segs: list[str],
-    out: list[tuple[Any, str, str]],
+    out: list[tuple[Any, str, str, bool]],
 ) -> None:
-    """Recursively gathers child ModuleInstance symbols inside `body`, flattening generate scopes."""
+    """Recursively gathers child ModuleInstance and UninstantiatedDef (blackbox) symbols."""
     for member in body:
         mk = str(getattr(member, "kind", ""))
         if mk == "SymbolKind.Instance" and getattr(member, "isModule", False):
             mname = str(member.name)
             rel_name = ".".join(prefix_segs + [mname]) if prefix_segs else mname
             full_path = f"{parent_path}.{rel_name}"
-            out.append((member, rel_name, full_path))
+            out.append((member, rel_name, full_path, False))
+        elif mk == "SymbolKind.UninstantiatedDef":
+            mname = str(getattr(member, "name", "") or getattr(member, "definitionName", "prim"))
+            rel_name = ".".join(prefix_segs + [mname]) if prefix_segs else mname
+            full_path = f"{parent_path}.{rel_name}"
+            out.append((member, rel_name, full_path, True))
         elif mk == "SymbolKind.GenerateBlock":
             if getattr(member, "isUninstantiated", False):
                 continue
@@ -302,7 +452,7 @@ def _expr_to_net_name(expr: Any) -> str:
     if ek == "ExpressionKind.Assignment":
         return _expr_to_net_name(getattr(expr, "left", None))
 
-    if ek in ("ExpressionKind.NamedValue", "ExpressionKind.HierarchicalValue"):
+    if ek in ("ExpressionKind.NamedValue", "ExpressionKind.HierarchicalValue", "ExpressionKind.ArbitrarySymbol"):
         sym = getattr(expr, "symbol", None)
         if sym is not None and getattr(sym, "name", None):
             return str(sym.name)
@@ -386,7 +536,7 @@ def _collect_port_connections(
                 if ip.get("modport")
                 else ip["interfaceName"]
             )
-            direction = "input"
+            direction = _modport_to_port_direction(ip.get("modport"))
         elif "Port" in pk:
             direction = _direction_str(getattr(port_sym, "direction", "input"))
             pt = getattr(port_sym, "type", None)
@@ -443,6 +593,75 @@ def _collect_port_connections(
             entry["endpoints"].append(ep)
 
 
+def _convert_uninstantiated(
+    ud: Any,
+    rel_name: str,
+    inst_path: str,
+    parent_path: str | None,
+    source_manager: Any,
+    net_map: dict[str, dict[str, Any]],
+    blackbox_defs: list[str],
+) -> dict[str, Any]:
+    """Converts an unresolved vendor primitive (`UninstantiatedDefSymbol`) into a blackbox leaf node."""
+    def_name = str(getattr(ud, "definitionName", "blackbox"))
+    if def_name not in blackbox_defs:
+        blackbox_defs.append(def_name)
+
+    port_names = list(getattr(ud, "portNames", []) or [])
+    port_conns = list(getattr(ud, "portConnections", []) or [])
+    ports: list[dict[str, Any]] = []
+
+    for idx, pconn in enumerate(port_conns):
+        pname = str(port_names[idx]) if idx < len(port_names) and port_names[idx] else f"p{idx}"
+        pdir = _infer_blackbox_port_dir(pname)
+        port_obj: dict[str, Any] = {
+            "name": pname,
+            "direction": pdir,
+            "type": {"kind": "scalar", "typeName": "logic", "width": 1},
+        }
+        if _is_clk_or_rst(pname):
+            port_obj["isClockOrReset"] = True
+        ports.append(port_obj)
+
+        if parent_path is None:
+            continue
+        inner_expr = getattr(pconn, "expr", pconn)
+        expr_text = _expr_to_net_name(inner_expr) if inner_expr is not None else ""
+        net_name = _format_expr_net_key(expr_text)
+        if not net_name or re.match(r"^(?:\d*'[bhdBoOxX]?[0-9a-fA-F_xXzZ]+|\d+)$", net_name):
+            continue
+        net_path = f"{parent_path}.{net_name}"
+        entry = net_map.get(net_path)
+        if entry is None:
+            entry = {
+                "path": net_path,
+                "name": net_name,
+                "kind": "signal",
+                "bitWidth": 1,
+                "endpoints": [],
+            }
+            if _is_clk_or_rst(net_name) or _is_clk_or_rst(pname):
+                entry["isClockOrReset"] = True
+            net_map[net_path] = entry
+        ep = {"modulePath": inst_path, "portName": pname, "direction": pdir}
+        if ep not in entry["endpoints"]:
+            entry["endpoints"].append(ep)
+
+    node: dict[str, Any] = {
+        "path": inst_path,
+        "name": rel_name,
+        "moduleName": def_name,
+        "isBlackbox": True,
+        "params": [],
+        "ports": ports,
+        "children": [],
+    }
+    loc = _extract_source_loc(ud, source_manager)
+    if loc is not None:
+        node["sourceLoc"] = loc
+    return node
+
+
 def _convert_instance(
     inst: Any,
     rel_name: str,
@@ -450,6 +669,7 @@ def _convert_instance(
     parent_path: str | None,
     source_manager: Any,
     net_map: dict[str, dict[str, Any]],
+    blackbox_defs: list[str],
 ) -> dict[str, Any]:
     body = inst.body
     module_name = str(getattr(body, "name", inst.name))
@@ -492,21 +712,24 @@ def _convert_instance(
             pname = str(getattr(member, "name", ""))
             if not pname:
                 continue
+            ip_ir = _interface_port_to_ir(member)
             ports.append(
                 {
                     "name": pname,
-                    "direction": "input",
-                    "type": _interface_port_to_ir(member),
+                    "direction": _modport_to_port_direction(ip_ir.get("modport")),
+                    "type": ip_ir,
                 }
             )
 
     _collect_port_connections(inst, inst_path, parent_path, net_map)
 
-    child_tuples: list[tuple[Any, str, str]] = []
+    child_tuples: list[tuple[Any, str, str, bool]] = []
     _walk_body_children(body, inst_path, [], child_tuples)
     children = [
-        _convert_instance(c_inst, c_rel, c_path, inst_path, source_manager, net_map)
-        for c_inst, c_rel, c_path in child_tuples
+        _convert_uninstantiated(c_inst, c_rel, c_path, inst_path, source_manager, net_map, blackbox_defs)
+        if is_bb
+        else _convert_instance(c_inst, c_rel, c_path, inst_path, source_manager, net_map, blackbox_defs)
+        for c_inst, c_rel, c_path, is_bb in child_tuples
     ]
 
     # Record continuous assign aliases inside this container (e.g. `assign out_pkt = grid[0][COLS];`)
@@ -599,10 +822,22 @@ def elaborate_to_ir(
     sv_code: str | None = None,
     parameter_overrides: dict[str, int | str] | None = None,
     defines: dict[str, str] | None = None,
+    include_dirs: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Elaborates SV files or inline code with pyslang and returns DesignIR v1.0 dict."""
+    """Strictly READ-ONLY elaboration of SV files/dirs/filelists or inline code with pyslang."""
     overrides = parameter_overrides or {}
     sources: dict[str, dict[str, str]] = {}
+
+    resolved_files: list[str] = []
+    merged_inc_dirs: list[str] = list(include_dirs or [])
+    merged_defines: dict[str, str] = dict(defines or {})
+
+    if files:
+        resolved_files, merged_inc_dirs, merged_defines = collect_sources(
+            files,
+            initial_defines=merged_defines,
+            initial_include_dirs=merged_inc_dirs,
+        )
 
     bag = pyslang.Bag()
     comp_opts_cls = getattr(pyslang, "CompilationOptions", None) or pyslang.ast.CompilationOptions
@@ -618,8 +853,10 @@ def elaborate_to_ir(
     bag.compilationOptions = comp_opts
 
     pp_opts = pp_opts_cls()
-    if defines:
-        pp_opts.predefines = [f"{k}={v}" for k, v in defines.items()]
+    if merged_defines:
+        pp_opts.predefines = [f"{k}={v}" for k, v in merged_defines.items()]
+    if merged_inc_dirs:
+        pp_opts.additionalIncludePaths = merged_inc_dirs
     bag.preprocessorOptions = pp_opts
 
     sm = pyslang.SourceManager()
@@ -633,11 +870,9 @@ def elaborate_to_ir(
             "language": "systemverilog",
             "content": sv_code,
         }
-    elif files:
-        for fpath in files:
+    elif resolved_files:
+        for fpath in resolved_files:
             p = Path(fpath)
-            if not p.exists():
-                raise FileNotFoundError(f"SystemVerilog file not found: {fpath}")
             norm_path = str(p).replace("\\", "/")
             text = p.read_text(encoding="utf-8", errors="replace")
             trees.append(syntax_tree_cls.fromFile(str(p), sm, bag))
@@ -667,7 +902,13 @@ def elaborate_to_ir(
 
     top_path = str(selected_top.name)
     net_map: dict[str, dict[str, Any]] = {}
-    root_node = _convert_instance(selected_top, top_path, top_path, None, sm, net_map)
+    blackbox_defs: list[str] = []
+    root_node = _convert_instance(selected_top, top_path, top_path, None, sm, net_map, blackbox_defs)
+
+    # Collect lightweight diagnostic summary (never fails elaboration on warnings/blackboxes)
+    diags = compilation.getAllDiagnostics()
+    error_count = sum(1 for i in range(len(diags)) if diags[i].isError())
+    warning_count = len(diags) - error_count
 
     # Build module port-type lookup to synthesize `busMembers` for composite struct/interface nets
     mod_port_types: dict[str, dict[str, dict[str, Any]]] = {}
@@ -736,22 +977,24 @@ def elaborate_to_ir(
         "metadata": {
             "generator": f"pyslang {getattr(pyslang, '__version__', 'unknown')}",
             "description": f"Elaborated directly from SystemVerilog via pyslang for top module '{top_path}'",
+            "diagnostics": {
+                "errorCount": error_count,
+                "warningCount": warning_count,
+                "blackboxCount": len(blackbox_defs),
+                "blackboxes": blackbox_defs,
+            },
         },
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Elaborate SV/V files into ANF-ElabView Design IR v1.0")
-    parser.add_argument("files", nargs="+", help="SystemVerilog / Verilog source files")
+    parser = argparse.ArgumentParser(description="Elaborate SV/V files, directories, or .f filelists into ANF-ElabView Design IR v1.0 (read-only)")
+    parser.add_argument("files", nargs="+", help="SystemVerilog / Verilog source files, directories, or .f filelists")
     parser.add_argument("--top", dest="top_module", required=False, help="Top module name")
     parser.add_argument("-o", "--output", dest="output", required=True, help="Output JSON file path")
-    parser.add_argument(
-        "-P",
-        dest="params",
-        action="append",
-        default=[],
-        help="Parameter override NAME=VALUE (repeatable)",
-    )
+    parser.add_argument("-P", dest="params", action="append", default=[], help="Parameter override NAME=VALUE (repeatable)")
+    parser.add_argument("-D", dest="defines", action="append", default=[], help="Preprocessor define NAME[=VALUE] (repeatable)")
+    parser.add_argument("-I", dest="incdirs", action="append", default=[], help="Additional include directory (repeatable)")
     args = parser.parse_args()
 
     overrides: dict[str, int | str] = {}
@@ -763,9 +1006,24 @@ def main() -> None:
             except ValueError:
                 overrides[k.strip()] = v.strip()
 
-    ir = elaborate_to_ir(top_module=args.top_module, files=args.files, parameter_overrides=overrides)
+    defines: dict[str, str] = {}
+    for item in args.defines:
+        if "=" in item:
+            k, v = item.split("=", 1)
+            defines[k.strip()] = v.strip()
+        elif item.strip():
+            defines[item.strip()] = "1"
+
+    ir = elaborate_to_ir(
+        top_module=args.top_module,
+        files=args.files,
+        parameter_overrides=overrides,
+        defines=defines,
+        include_dirs=args.incdirs,
+    )
     Path(args.output).write_text(json.dumps(ir, indent=2), encoding="utf-8")
-    print(f"Wrote Elaborated Design IR v1.0 to {args.output} ({len(ir['nets'])} nets)")
+    diag = ir["metadata"]["diagnostics"]
+    print(f"Wrote Elaborated Design IR v1.0 to {args.output} ({len(ir['nets'])} nets, {diag['blackboxCount']} blackboxes)")
 
 
 if __name__ == "__main__":
