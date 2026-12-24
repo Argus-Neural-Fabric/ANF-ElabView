@@ -82,18 +82,25 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   padding: 0 12px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   z-index: 20;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.toolbar::-webkit-scrollbar {
+  display: none;
 }
 
 .toolbar-group {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .brand {
@@ -143,6 +150,8 @@ body,
   color: var(--text-primary);
   font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .toolbar-btn {
@@ -313,6 +322,10 @@ body,
   font-size: 10px;
   color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 82px;
+  flex-shrink: 1;
 }
 
 /* Canvas Viewport */
@@ -484,6 +497,8 @@ body,
   align-items: center;
   justify-content: center;
   gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .chip-btn:hover {
@@ -717,9 +732,10 @@ body,
 
 .toast {
   position: fixed;
-  bottom: 20px;
-  right: 316px;
-  padding: 8px 14px;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
   border-radius: 8px;
   background: var(--bg-panel-elevated);
   border: 1px solid var(--border-strong);
@@ -727,6 +743,7 @@ body,
   font-size: 12px;
   box-shadow: var(--shadow-lg);
   z-index: 1500;
+  white-space: nowrap;
 }
 
 .toast.success {

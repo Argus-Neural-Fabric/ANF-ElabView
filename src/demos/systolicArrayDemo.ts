@@ -784,7 +784,7 @@ export function elaborateSystolicArray(overrides: Record<string, number | string
           { name: 'load_rdy_o', direction: 'output', type: scalar() },
         ],
         children: [],
-        sourceLoc: { file: 'rtl/anf_systolic_top.sv', line: 59, col: 1 },
+        sourceLoc: { file: 'rtl/anf_systolic_top.sv', line: 66, col: 1 },
       },
       {
         path: 'top.u_weight_ctrl',
@@ -803,7 +803,7 @@ export function elaborateSystolicArray(overrides: Record<string, number | string
           { name: 'ctrl_en_o', direction: 'output', type: scalar() },
         ],
         children: [],
-        sourceLoc: { file: 'rtl/anf_systolic_top.sv', line: 68, col: 1 },
+        sourceLoc: { file: 'rtl/anf_systolic_top.sv', line: 75, col: 1 },
       },
       {
         path: 'top.u_array',
@@ -844,7 +844,7 @@ export function elaborateSystolicArray(overrides: Record<string, number | string
           { name: 'dbg_gpio_io', direction: 'inout', type: vec(7) },
         ],
         children: [],
-        sourceLoc: { file: 'rtl/anf_systolic_top.sv', line: 78, col: 1 },
+        sourceLoc: { file: 'rtl/anf_systolic_top.sv', line: 85, col: 1 },
       },
     ],
   };

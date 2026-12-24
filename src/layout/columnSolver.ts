@@ -310,11 +310,19 @@ function measureSubtree(
   const topParamMinW = paramCount > 0 ? Math.max(100, paramCount * 58 + 20) : 0;
 
   if (!hasChildren || isCollapsed) {
+    const centerTitleW = Math.max(
+      estimateTextWidth(mod.moduleName, 6.2),
+      ...wrappedTitle.map((l) => estimateTextWidth(l, 7.2))
+    );
+    const hasExpandedBus =
+      sideGroups.input.some((p) => p.depth > 0) || sideGroups.output.some((p) => p.depth > 0);
+    const minLeafW = hasExpandedBus ? Math.max(cfg.minNodeWidth, 240) : cfg.minNodeWidth;
+    const maxLeafW = hasExpandedBus ? Math.max(cfg.maxNodeWidth, 320) : cfg.maxNodeWidth;
     const desiredW = Math.max(
-      cfg.minNodeWidth,
+      minLeafW,
       Math.min(
-        cfg.maxNodeWidth,
-        Math.max(longestLineW, leftLabelW + rightLabelW + 70, bottomMinW, topParamMinW)
+        maxLeafW,
+        Math.max(longestLineW, leftLabelW + rightLabelW + centerTitleW + 40, bottomMinW, topParamMinW)
       )
     );
 
