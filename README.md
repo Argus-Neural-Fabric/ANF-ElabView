@@ -52,7 +52,7 @@ Choose the workflow that fits your setup:
 
 ### Option A — Portable Executable (Recommended, Zero Setup)
 
-Download `anf-elabview.exe` (Windows) or `anf-elabview` (Linux/macOS) from Releases (or build it via [docs/release.md](docs/release.md)). It bundles the Web UI, FastAPI server, and native `pyslang` compiler in one executable — **no Node.js, Python, or Conda needed**.
+Download `anf-elabview-windows-x64.exe` (Windows) or `anf-elabview-linux-x64` (Linux) from Releases (or build it via [docs/release.md](docs/release.md)). Pre-built macOS binaries are not currently provided; macOS users can use Option B or Option C. It bundles the Web UI, FastAPI server, and native `pyslang` compiler in one executable — **no Node.js, Python, or Conda needed**.
 
 ```bash
 # Open built-in demos in your browser

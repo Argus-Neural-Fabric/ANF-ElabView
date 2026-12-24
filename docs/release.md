@@ -33,4 +33,5 @@ Pushing a version tag (`v*`, e.g. `v0.4.0` or pre-release `v0.4.0-rc.1`) trigger
 - `ANF-ElabView-Viewer.html`
 - `anf-elabview-linux-x64`
 - `anf-elabview-windows-x64.exe`
-- `anf-elabview-macos-arm64`
+
+> Note: Pre-built portable executables currently target **Linux x64** and **Windows x64**. Pre-packaged macOS binaries are not currently provided; macOS users can use `ANF-ElabView-Viewer.html` or run from source.

@@ -48,7 +48,7 @@
 
 ### 方式 A — 预编译便携可执行程序（推荐，零环境依赖）
 
-从 Releases 下载 `anf-elabview.exe`（Windows）或 `anf-elabview`（Linux/macOS）（或自行按 [docs/release.md](docs/release.md) 构建）。单文件已内置 Web 前端、FastAPI 与原生 `pyslang` 编译器——**无需安装 Node.js、Python 或 Conda**。
+从 Releases 下载 `anf-elabview-windows-x64.exe`（Windows）或 `anf-elabview-linux-x64`（Linux）（暂不提供 macOS 预编译包，macOS 用户可使用方式 B 离线 HTML 或方式 C 从源码运行），或自行按 [docs/release.md](docs/release.md) 构建。单文件已内置 Web 前端、FastAPI 与原生 `pyslang` 编译器——**无需安装 Node.js、Python 或 Conda**。
 
 ```bash
 # 直接打开内置演示设计

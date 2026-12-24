@@ -45,9 +45,6 @@ jobs:
           - os: windows-latest
             artifact_name: anf-elabview-windows-x64.exe
             binary: anf-elabview.exe
-          - os: macos-latest
-            artifact_name: anf-elabview-macos-arm64
-            binary: anf-elabview
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
