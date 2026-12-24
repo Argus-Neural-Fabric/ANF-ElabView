@@ -39,4 +39,21 @@ describe('Multi-select context menu intersection', () => {
     const ids = actions.map((a) => a.id);
     expect(ids).toEqual(['set-alias', 'set-color', 'clear-color']);
   });
+
+  it('exposes create-virtual-hier for 2+ modules and create-custom-bus for 2+ nets', () => {
+    const modActions = computeContextMenuActions(
+      { modules: ['top.u_input_loader', 'top.u_weight_ctrl'], nets: [] },
+      index,
+      view
+    );
+    expect(modActions.map((a) => a.id)).toContain('create-virtual-hier');
+
+    const netActions = computeContextMenuActions(
+      { modules: [], nets: ['top.array_en', 'top.bp_stall'] },
+      index,
+      view
+    );
+    expect(netActions.map((a) => a.id)).toContain('create-custom-bus');
+    expect(netActions.map((a) => a.id)).toContain('add-signal-set');
+  });
 });

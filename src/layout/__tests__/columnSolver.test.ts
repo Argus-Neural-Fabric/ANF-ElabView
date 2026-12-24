@@ -113,4 +113,51 @@ describe('Constrained column layout & wire router', () => {
     const clkTerms = layout.terminals.filter((t) => t.netPath === 'top.clk');
     expect(clkTerms.length).toBeGreaterThanOrEqual(4);
   });
+
+  it('computes Virtual Hierarchy bounding boxes around visible member nodes', () => {
+    const design = elaborateSystolicArray({ ROWS: 2, COLS: 2 });
+    const layout = computeLayout(
+      design,
+      baseView({
+        virtualHierarchies: [
+          {
+            id: 'vh_loaders',
+            name: 'Loaders',
+            memberPaths: ['top.u_input_loader', 'top.u_weight_ctrl'],
+            color: '#a78bfa',
+          },
+        ],
+      })
+    );
+    expect(layout.virtualGroups.length).toBe(1);
+    const vg = layout.virtualGroups[0];
+    expect(vg.name).toBe('Loaders');
+    const loader = layout.nodeByPath.get('top.u_input_loader')!;
+    expect(vg.rect.x).toBeLessThan(loader.rect.x);
+    expect(vg.rect.y).toBeLessThan(loader.rect.y);
+  });
+
+  it('bundles member wires when a Custom Bus is collapsed and expands them when opened', () => {
+    const design = elaborateSystolicArray({ ROWS: 2, COLS: 2 });
+    const buses = [
+      {
+        id: 'bus_ctrl',
+        name: 'ctrl_bundle',
+        memberIds: ['top.w_col_bus', 'top.array_en'],
+        collapsed: true,
+        color: '#22d3ee',
+      },
+    ];
+    const collapsedLayout = computeLayout(design, baseView({ customBuses: buses }));
+    const bundled = collapsedLayout.wires.filter((w) => w.customBusId === 'bus_ctrl');
+    expect(bundled.length).toBe(1);
+    expect(bundled[0].customBusMemberCount).toBe(2);
+
+    const expandedLayout = computeLayout(
+      design,
+      baseView({ customBuses: [{ ...buses[0], collapsed: false }] })
+    );
+    const expandedWires = expandedLayout.wires.filter((w) => w.customBusId === 'bus_ctrl');
+    expect(expandedWires.length).toBe(2);
+  });
 });
