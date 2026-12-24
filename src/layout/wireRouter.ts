@@ -1,5 +1,12 @@
 import type { DesignIR, DesignIndex, NetDecl, NetEndpoint, Side } from '../ir/types';
 import { makeBusKey } from '../ir/types';
+import {
+  DEFAULT_CUSTOM_BUS_COLOR,
+  isBusRef,
+  parseBusRef,
+  resolveCustomBusLeafNets,
+  type CustomBusDef,
+} from '../state/viewState';
 import type { NodeLayout, PinLayout, Point, Rect, RoutedWire, TerminalBadge } from './types';
 
 interface ResolvedEndpoint {
@@ -220,11 +227,45 @@ export function routeWiresAndTerminals(
   terminalizedNets: Record<string, true>,
   expandedBusPaths: Record<string, true>,
   aliases: Record<string, string>,
-  showParamWiring: boolean
+  showParamWiring: boolean,
+  customBuses: CustomBusDef[] = []
 ): { wires: RoutedWire[]; terminals: TerminalBadge[] } {
   const wires: RoutedWire[] = [];
   const terminals: TerminalBadge[] = [];
   let wireTrack = 0;
+
+  // Map each leaf netPath to its outermost collapsed Custom Bus (if any) and color tint (if expanded)
+  const nestedBusIds = new Set<string>();
+  for (const b of customBuses) {
+    for (const m of b.memberIds) {
+      if (isBusRef(m)) nestedBusIds.add(parseBusRef(m));
+    }
+  }
+  const activeBusByNet = new Map<string, { bus: CustomBusDef; collapsed: boolean }>();
+  const assignBusOwnership = (bus: CustomBusDef, ancestorCollapsedBus: CustomBusDef | null) => {
+    const owner = ancestorCollapsedBus ?? (bus.collapsed ? bus : null);
+    for (const m of bus.memberIds) {
+      if (isBusRef(m)) {
+        const child = customBuses.find((x) => x.id === parseBusRef(m));
+        if (child) assignBusOwnership(child, owner);
+      } else if (!activeBusByNet.has(m)) {
+        if (owner) activeBusByNet.set(m, { bus: owner, collapsed: true });
+        else activeBusByNet.set(m, { bus, collapsed: false });
+      }
+    }
+  };
+  for (const b of customBuses) {
+    if (!nestedBusIds.has(b.id)) assignBusOwnership(b, null);
+  }
+  // Fallback if a cycle prevented root discovery
+  for (const b of customBuses) assignBusOwnership(b, null);
+
+  const busColorByNet = new Map<string, string>();
+  for (const b of customBuses) {
+    for (const leaf of resolveCustomBusLeafNets(b.id, customBuses)) {
+      if (!busColorByNet.has(leaf)) busColorByNet.set(leaf, b.color ?? DEFAULT_CUSTOM_BUS_COLOR);
+    }
+  }
 
   const processNet = (net: NetDecl, parentNetPath?: string) => {
     if (net.kind === 'param' && !showParamWiring) {
@@ -339,14 +380,19 @@ export function routeWiresAndTerminals(
           sameContainerParent
         );
 
+        const ownerInfo = activeBusByNet.get(net.path);
+        const busTint = busColorByNet.get(net.path);
+
         wires.push({
           netPath: net.path,
           parentNetPath,
+          customBusId: ownerInfo?.bus.id,
+          customBusColor: ownerInfo ? (ownerInfo.bus.color ?? DEFAULT_CUSTOM_BUS_COLOR) : busTint,
           name: displayLabel,
           kind: net.kind,
           bitWidth: net.bitWidth,
           typeName: net.typeName,
-          isBus,
+          isBus: isBus || Boolean(ownerInfo),
           isFeedback: isFeedbackHint || (!isParam && dst.pin.anchor.x < src.pin.anchor.x + 8 && src.pin.side === 'output' && dst.pin.side === 'input'),
           isClockOrReset: Boolean(net.isClockOrReset),
           fromAnchor: src.pin.anchor,
@@ -364,5 +410,48 @@ export function routeWiresAndTerminals(
     processNet(net);
   }
 
-  return { wires, terminals };
+  // Collapse member wires belonging to collapsed Custom Buses into bundled Bus wires
+  const hasCollapsedCustomBus = customBuses.some((b) => b.collapsed);
+  if (!hasCollapsedCustomBus) {
+    return { wires, terminals };
+  }
+
+  const finalWires: RoutedWire[] = [];
+  const bundledGroups = new Map<string, RoutedWire[]>();
+  const collapsedBusIds = new Set(
+    Array.from(activeBusByNet.values())
+      .filter((v) => v.collapsed)
+      .map((v) => v.bus.id)
+  );
+
+  for (const w of wires) {
+    if (w.customBusId && collapsedBusIds.has(w.customBusId)) {
+      const groupKey = `${w.customBusId}::${w.fromModulePath}->${w.toModulePath}`;
+      const list = bundledGroups.get(groupKey);
+      if (list) list.push(w);
+      else bundledGroups.set(groupKey, [w]);
+    } else {
+      finalWires.push(w);
+    }
+  }
+
+  for (const [, members] of bundledGroups) {
+    const rep = members[0];
+    const bus = customBuses.find((b) => b.id === rep.customBusId);
+    const busName = bus?.name ?? rep.name;
+    const memberPaths = Array.from(new Set(members.map((m) => m.netPath)));
+    const totalBits = members.reduce((s, m) => s + m.bitWidth, 0);
+    finalWires.push({
+      ...rep,
+      name: `${busName} (${memberPaths.length})`,
+      bitWidth: totalBits,
+      isBus: true,
+      customBusId: rep.customBusId,
+      customBusMemberCount: memberPaths.length,
+      customBusColor: bus?.color ?? DEFAULT_CUSTOM_BUS_COLOR,
+      customBusMemberPaths: memberPaths,
+    });
+  }
+
+  return { wires: finalWires, terminals };
 }

@@ -1,5 +1,10 @@
 import type { DesignIR, ModuleInstance, NetDecl, Side, SideDisplayMode } from '../ir/types';
 import { buildDesignIndex } from '../ir/validate';
+import {
+  DEFAULT_VIRTUAL_HIER_COLOR,
+  type CustomBusDef,
+  type VirtualHierarchyDef,
+} from '../state/viewState';
 import { buildSidePinGroups, registerPinLookup, type ExpandedPinSpec } from './portExpander';
 import { routeWiresAndTerminals } from './wireRouter';
 import {
@@ -10,6 +15,7 @@ import {
   type NodeLayout,
   type PinLayout,
   type Rect,
+  type VirtualGroupLayout,
 } from './types';
 
 export interface ColumnOverrideEntry {
@@ -25,6 +31,8 @@ export interface LayoutViewInput {
   terminalizedNets: Record<string, true>;
   aliases: Record<string, string>;
   showParamWiring: boolean;
+  virtualHierarchies?: VirtualHierarchyDef[];
+  customBuses?: CustomBusDef[];
 }
 
 const FEEDBACK_NAME_RE = /(?:ready|ack|stall|fb|back|resp|bp_|clear)/i;
@@ -629,8 +637,44 @@ export function computeLayout(
     view.terminalizedNets,
     view.expandedBusPaths,
     view.aliases,
-    view.showParamWiring
+    view.showParamWiring,
+    view.customBuses ?? []
   );
+
+  // Compute bounding frames for visible custom Virtual Hierarchies
+  const virtualGroups: VirtualGroupLayout[] = [];
+  for (const vh of view.virtualHierarchies ?? []) {
+    const visibleRects = vh.memberPaths
+      .map((mp) => nodeByPath.get(mp)?.rect)
+      .filter((r): r is Rect => r !== undefined);
+    if (visibleRects.length === 0) continue;
+    let gx1 = Infinity;
+    let gy1 = Infinity;
+    let gx2 = -Infinity;
+    let gy2 = -Infinity;
+    for (const r of visibleRects) {
+      gx1 = Math.min(gx1, r.x);
+      gy1 = Math.min(gy1, r.y);
+      gx2 = Math.max(gx2, r.x + r.width);
+      gy2 = Math.max(gy2, r.y + r.height);
+    }
+    const padX = 14;
+    const padTop = 26;
+    const padBottom = 12;
+    virtualGroups.push({
+      id: vh.id,
+      name: vh.name,
+      memberPaths: vh.memberPaths,
+      rect: {
+        x: Math.round(gx1 - padX),
+        y: Math.round(gy1 - padTop),
+        width: Math.round(gx2 - gx1 + padX * 2),
+        height: Math.round(gy2 - gy1 + padTop + padBottom),
+      },
+      color: vh.color ?? DEFAULT_VIRTUAL_HIER_COLOR,
+      isFromRule: Boolean(vh.fromRuleId),
+    });
+  }
 
   let minX = Infinity;
   let minY = Infinity;
@@ -641,6 +685,12 @@ export function computeLayout(
     minY = Math.min(minY, n.rect.y - 36);
     maxX = Math.max(maxX, n.rect.x + n.rect.width + 36);
     maxY = Math.max(maxY, n.rect.y + n.rect.height + 36);
+  }
+  for (const vg of virtualGroups) {
+    minX = Math.min(minX, vg.rect.x - 18);
+    minY = Math.min(minY, vg.rect.y - 18);
+    maxX = Math.max(maxX, vg.rect.x + vg.rect.width + 18);
+    maxY = Math.max(maxY, vg.rect.y + vg.rect.height + 18);
   }
   for (const w of wires) {
     for (const p of w.points) {
@@ -662,6 +712,7 @@ export function computeLayout(
     nodes,
     nodeByPath,
     columnGuides,
+    virtualGroups,
     wires,
     terminals,
     bounds: { x: minX, y: minY, width: maxX - minX, height: maxY - minY },

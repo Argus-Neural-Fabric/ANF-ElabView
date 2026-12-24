@@ -74,10 +74,24 @@ export interface NodeLayout {
   childColumnCount: number;
 }
 
+export interface VirtualGroupLayout {
+  id: string;
+  name: string;
+  memberPaths: string[];
+  rect: Rect;
+  color: string;
+  isFromRule: boolean;
+}
+
 export interface RoutedWire {
   netPath: string;
   /** Parent bus net path when this wire is an expanded busMember. */
   parentNetPath?: string;
+  /** Member leaf net paths when this wire represents a collapsed Custom Bus bundle. */
+  customBusId?: string;
+  customBusMemberCount?: number;
+  customBusColor?: string;
+  customBusMemberPaths?: string[];
   name: string;
   kind: 'signal' | 'param';
   bitWidth: number;
@@ -109,6 +123,7 @@ export interface LayoutResult {
   nodes: NodeLayout[];
   nodeByPath: Map<string, NodeLayout>;
   columnGuides: ColumnGuide[];
+  virtualGroups: VirtualGroupLayout[];
   wires: RoutedWire[];
   terminals: TerminalBadge[];
   bounds: Rect;

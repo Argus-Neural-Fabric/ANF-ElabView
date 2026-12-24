@@ -1,4 +1,11 @@
-import type { LayoutResult, NodeLayout, PinLayout, RoutedWire, TerminalBadge } from '../layout/types';
+import type {
+  LayoutResult,
+  NodeLayout,
+  PinLayout,
+  RoutedWire,
+  TerminalBadge,
+  VirtualGroupLayout,
+} from '../layout/types';
 import type { HighlightState, HoverState, ThemeMode } from '../state/store';
 import type { SelectionState } from '../state/contextMenuActions';
 import type { Camera } from './camera';
@@ -468,6 +475,56 @@ function drawNode(
   }
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(167, 139, 250, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return `rgba(167, 139, 250, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function drawVirtualGroup(
+  ctx: CanvasRenderingContext2D,
+  vg: VirtualGroupLayout,
+  pal: Palette,
+  zoom: number
+): void {
+  const { x, y, width: w, height: h } = vg.rect;
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 10);
+  ctx.fillStyle = hexToRgba(vg.color, 0.08);
+  ctx.fill();
+  ctx.setLineDash([7, 4]);
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = hexToRgba(vg.color, 0.85);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  if (zoom >= 0.18) {
+    const label = `⬡ ${vg.name} (${vg.memberPaths.length})`;
+    ctx.font = '600 10.5px "Inter", "Segoe UI", sans-serif';
+    const tw = ctx.measureText(label).width + 14;
+    const pillH = 18;
+    const px = x + 8;
+    const py = y - pillH / 2;
+    roundRect(ctx, px, py, tw, pillH, 9);
+    ctx.fillStyle = pal.pillBg;
+    ctx.fill();
+    ctx.strokeStyle = vg.color;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = vg.color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, px + 7, py + pillH / 2 + 0.5);
+  }
+  ctx.restore();
+}
+
 function drawWire(
   ctx: CanvasRenderingContext2D,
   wire: RoutedWire,
@@ -481,8 +538,11 @@ function drawWire(
   if (wire.points.length < 2) return;
 
   const active = isSelected || isHighlighted || isHovered;
+  const isBundledCustomBus = Boolean(wire.customBusMemberCount && wire.customBusMemberCount > 0);
   const baseColor = customColor
     ? customColor
+    : wire.customBusColor
+    ? wire.customBusColor
     : wire.isClockOrReset
     ? pal.wireClk
     : wire.kind === 'param'
@@ -504,9 +564,13 @@ function drawWire(
   }
 
   const lineW = active
-    ? wire.isBus
+    ? isBundledCustomBus
+      ? 5.0
+      : wire.isBus
       ? 3.8
       : 2.8
+    : isBundledCustomBus
+    ? 4.0
     : wire.isBus
     ? 2.8
     : wire.bitWidth > 1
@@ -530,6 +594,14 @@ function drawWire(
     ctx.lineTo(wire.points[i].x, wire.points[i].y);
   }
   ctx.stroke();
+
+  // Inner pinstripe for bundled Custom Buses so they stand out unmistakably as buses
+  if (isBundledCustomBus) {
+    ctx.strokeStyle = pal.bg;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+
   ctx.setLineDash([]);
   ctx.shadowBlur = 0;
 
@@ -542,20 +614,24 @@ function drawWire(
     last.y,
     prev.x,
     prev.y,
-    active ? 8 : 6,
+    active || isBundledCustomBus ? 8.5 : 6,
     isSelected ? pal.selectionStroke : isHighlighted ? pal.highlightGlow : baseColor
   );
 
-  // Subtle bus label on hover/highlight/selection
-  if (active) {
-    const labelText = wire.bitWidth > 1 ? `${wire.name} [${wire.bitWidth}]` : wire.name;
+  // Show label when active OR persistently for collapsed Custom Bus bundles
+  if (active || isBundledCustomBus) {
+    const labelText = isBundledCustomBus
+      ? wire.name
+      : wire.bitWidth > 1
+      ? `${wire.name} [${wire.bitWidth}]`
+      : wire.name;
     ctx.font = '600 10px "JetBrains Mono", "Consolas", monospace';
     const tw = ctx.measureText(labelText).width + 10;
     roundRect(ctx, wire.labelPos.x - tw / 2, wire.labelPos.y - 8, tw, 16, 4);
     ctx.fillStyle = pal.pillBg;
     ctx.fill();
-    ctx.strokeStyle = isHighlighted ? pal.highlightGlow : pal.selectionStroke;
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = isHighlighted ? pal.highlightGlow : isSelected ? pal.selectionStroke : baseColor;
+    ctx.lineWidth = 1.1;
     ctx.stroke();
     ctx.fillStyle = pal.titleText;
     ctx.textAlign = 'center';
@@ -669,6 +745,11 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, data: RenderContextD
     );
   }
 
+  // 1b. Custom Virtual Hierarchy frames (drawn above containers, behind member nodes)
+  for (const vg of layout.virtualGroups) {
+    drawVirtualGroup(ctx, vg, pal, camera.zoom);
+  }
+
   // 2. Live column drop-zone overlay when constrained-dragging modules
   if (dragState?.dropTarget) {
     const dt = dragState.dropTarget;
@@ -712,12 +793,22 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, data: RenderContextD
   }
 
   // 4. Wires: passive wires first, active/hovered/highlighted wires on top
+  const isWireInSet = (w: RoutedWire, set: Set<string>): boolean => {
+    if (set.has(w.netPath)) return true;
+    if (w.parentNetPath && set.has(w.parentNetPath)) return true;
+    if (w.customBusMemberPaths?.some((mp) => set.has(mp))) return true;
+    return false;
+  };
   const passiveWires: RoutedWire[] = [];
   const activeWires: RoutedWire[] = [];
   for (const w of layout.wires) {
-    const isSel = selectedNetSet.has(w.netPath) || (w.parentNetPath ? selectedNetSet.has(w.parentNetPath) : false);
-    const isHl = highlight.nets.has(w.netPath) || (w.parentNetPath ? highlight.nets.has(w.parentNetPath) : false);
-    const isHov = hoveredNetPath !== undefined && (w.netPath === hoveredNetPath || w.parentNetPath === hoveredNetPath);
+    const isSel = isWireInSet(w, selectedNetSet);
+    const isHl = isWireInSet(w, highlight.nets);
+    const isHov =
+      hoveredNetPath !== undefined &&
+      (w.netPath === hoveredNetPath ||
+        w.parentNetPath === hoveredNetPath ||
+        Boolean(w.customBusMemberPaths?.includes(hoveredNetPath)));
     if (isSel || isHl || isHov) activeWires.push(w);
     else passiveWires.push(w);
   }
@@ -726,9 +817,13 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, data: RenderContextD
     drawWire(ctx, w, pal, false, false, false, hasHighlight || Boolean(hoveredNetPath), customColors[w.netPath]);
   }
   for (const w of activeWires) {
-    const isSel = selectedNetSet.has(w.netPath) || (w.parentNetPath ? selectedNetSet.has(w.parentNetPath) : false);
-    const isHl = highlight.nets.has(w.netPath) || (w.parentNetPath ? highlight.nets.has(w.parentNetPath) : false);
-    const isHov = hoveredNetPath !== undefined && (w.netPath === hoveredNetPath || w.parentNetPath === hoveredNetPath);
+    const isSel = isWireInSet(w, selectedNetSet);
+    const isHl = isWireInSet(w, highlight.nets);
+    const isHov =
+      hoveredNetPath !== undefined &&
+      (w.netPath === hoveredNetPath ||
+        w.parentNetPath === hoveredNetPath ||
+        Boolean(w.customBusMemberPaths?.includes(hoveredNetPath)));
     drawWire(ctx, w, pal, isSel, isHl, isHov, false, customColors[w.netPath]);
   }
 
