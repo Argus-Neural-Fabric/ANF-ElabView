@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import { elaborateSystolicArray } from '../../demos/systolicArrayDemo';
+import { elaborateSocSubsystem } from '../../demos/socSubsystemDemo';
+import { computeLayout, type LayoutViewInput } from '../columnSolver';
+import { makeBusKey } from '../../ir/types';
+import { applyConstrainedMove } from '../../state/viewState';
+
+const baseView = (overrides: Partial<LayoutViewInput> = {}): LayoutViewInput => ({
+  collapsedByPath: {},
+  columnOverrides: {},
+  sideModes: {},
+  expandedBusPaths: {},
+  terminalizedNets: {},
+  aliases: {},
+  showParamWiring: false,
+  ...overrides,
+});
+
+describe('Constrained column layout & wire router', () => {
+  it('renders an 8x8 systolic array as exactly 8 columns x 8 rows (not a 15-col diamond)', () => {
+    const design = elaborateSystolicArray({ ROWS: 8, COLS: 8 });
+    const layout = computeLayout(design, baseView());
+    const arrayNode = layout.nodeByPath.get('top.u_array');
+    expect(arrayNode).toBeDefined();
+    expect(arrayNode?.childColumnCount).toBe(8);
+
+    const guides = layout.columnGuides.filter((g) => g.containerPath === 'top.u_array');
+    expect(guides.length).toBe(8);
+    for (const g of guides) {
+      const moduleSlots = g.slots.filter((s) => s.modulePath !== undefined);
+      expect(moduleSlots.length).toBe(8);
+    }
+  });
+
+  it('keeps feedback loops without infinite recursion and routes feedback wires cleanly', () => {
+    const design = elaborateSocSubsystem();
+    const layout = computeLayout(design, baseView());
+    expect(layout.nodes.length).toBeGreaterThan(5);
+    const fbWire = layout.wires.find((w) => w.netPath === 'soc_top.cmd_ack');
+    expect(fbWire).toBeDefined();
+    expect(fbWire?.isFeedback).toBe(true);
+  });
+
+  it('preserves child collapse state independently when collapsing and re-expanding parent', () => {
+    const design = elaborateSocSubsystem();
+    const collapsedBefore = {
+      'soc_top.u_ctrl_cluster': true,
+      'soc_top.u_compute_tile': true,
+    };
+    const l1 = computeLayout(design, baseView({ collapsedByPath: { ...collapsedBefore, soc_top: true } }));
+    expect(l1.nodeByPath.has('soc_top.u_ctrl_cluster')).toBe(false);
+
+    // Re-expand parent without modifying child keys
+    const l2 = computeLayout(design, baseView({ collapsedByPath: { ...collapsedBefore, soc_top: false } }));
+    expect(l2.nodeByPath.get('soc_top.u_ctrl_cluster')?.isCollapsed).toBe(true);
+    expect(l2.nodeByPath.get('soc_top.u_compute_tile')?.isCollapsed).toBe(true);
+    expect(l2.nodeByPath.get('soc_top.u_mem_subsys')?.isCollapsed).toBe(false);
+  });
+
+  it('expands composite interface and nested struct Bus ports into sub-pins and member wires', () => {
+    const design = elaborateSystolicArray({ ROWS: 2, COLS: 2 });
+    const busKey = makeBusKey('top.u_input_loader', 'act_pkt_o');
+    const nestedKey = makeBusKey('top.u_input_loader', 'act_pkt_o', 'meta');
+
+    const collapsed = computeLayout(design, baseView());
+    const loaderCollapsed = collapsed.nodeByPath.get('top.u_input_loader')!;
+    expect(loaderCollapsed.pinMap.has('act_pkt_o::data')).toBe(false);
+
+    const expanded = computeLayout(
+      design,
+      baseView({ expandedBusPaths: { [busKey]: true, [nestedKey]: true } })
+    );
+    const loaderExpanded = expanded.nodeByPath.get('top.u_input_loader')!;
+    expect(loaderExpanded.pinMap.has('act_pkt_o::data')).toBe(true);
+    expect(loaderExpanded.pinMap.has('act_pkt_o::meta')).toBe(true);
+    expect(loaderExpanded.pinMap.has('act_pkt_o::meta.tag')).toBe(true);
+
+    // Member wires replace parent bus wire
+    const dataWire = expanded.wires.find((w) => w.netPath === 'top.act_stream.data');
+    expect(dataWire).toBeDefined();
+  });
+
+  it('supports constrained column reorder and cross-column moves deterministically', () => {
+    const design = elaborateSocSubsystem();
+    const initial = computeLayout(design, baseView());
+    const guides = initial.columnGuides.filter((g) => g.containerPath === 'soc_top');
+    const currentCols = guides.map((g) => ({
+      colIndex: g.colIndex,
+      orderedModulePaths: g.slots.filter((s) => s.modulePath).map((s) => s.modulePath!),
+    }));
+
+    const nextOverrides = applyConstrainedMove(
+      {},
+      'soc_top',
+      ['soc_top.u_mem_subsys'],
+      0,
+      -0.5,
+      currentCols
+    );
+
+    const moved = computeLayout(design, baseView({ columnOverrides: nextOverrides }));
+    const col0 = moved.columnGuides
+      .filter((g) => g.containerPath === 'soc_top' && g.colIndex === 0)[0]
+      .slots.filter((s) => s.modulePath)
+      .map((s) => s.modulePath);
+    expect(col0[0]).toBe('soc_top.u_mem_subsys');
+  });
+
+  it('replaces terminalized nets with virtual terminal badges and zero physical wires', () => {
+    const design = elaborateSystolicArray({ ROWS: 2, COLS: 2 });
+    const layout = computeLayout(design, baseView({ terminalizedNets: { 'top.clk': true } }));
+    expect(layout.wires.some((w) => w.netPath === 'top.clk')).toBe(false);
+    const clkTerms = layout.terminals.filter((t) => t.netPath === 'top.clk');
+    expect(clkTerms.length).toBeGreaterThanOrEqual(4);
+  });
+});
