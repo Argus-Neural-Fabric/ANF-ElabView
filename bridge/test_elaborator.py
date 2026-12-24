@@ -31,6 +31,31 @@ def test_elaborates_tiny_systolic_default():
     assert "grid[0][1]" in net_names
     assert "grid[0][2]" in net_names
 
+    # Continuous assign links PE[0][COLS-1].act_out -> top.out_pkt via grid[0][3]
+    out_link = next(n for n in ir["nets"] if n["name"] == "grid[0][3]")
+    assert any(
+        ep["modulePath"] == "tiny_systolic_top" and ep["portName"] == "out_pkt"
+        for ep in out_link["endpoints"]
+    )
+
+    # Composite struct net synthesizes busMembers (data, valid)
+    g01 = next(n for n in ir["nets"] if n["name"] == "grid[0][1]")
+    assert len(g01.get("busMembers", [])) == 2
+    assert {m["name"] for m in g01["busMembers"]} == {"grid[0][1].data", "grid[0][1].valid"}
+
+    # Interface modport directions extracted for top-level s_axis (slave)
+    s_axis = next(p for p in root["ports"] if p["name"] == "s_axis")
+    assert s_axis["type"]["kind"] == "interface"
+    s_fields = {f["name"]: f.get("direction") for f in s_axis["type"]["fields"]}
+    assert s_fields.get("tdata") == "input"
+    assert s_fields.get("tvalid") == "input"
+    assert s_fields.get("tready") == "output"
+
+    # Parameter inheritance net emitted for DATA_W
+    param_nets = [n for n in ir["nets"] if n["kind"] == "param" and n["name"] == "DATA_W"]
+    assert len(param_nets) == 1
+    assert len(param_nets[0]["endpoints"]) == 7  # top + 6 PEs
+
 
 def test_elaborates_with_parameter_overrides():
     ir = elaborate_to_ir(

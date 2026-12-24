@@ -108,6 +108,33 @@ def _type_to_ir(t: Any) -> dict[str, Any]:
     return {"kind": "scalar", "typeName": "logic", "width": 1}
 
 
+def _parse_modport_directions_from_syntax(iface_def: Any, modport_name: str | None) -> dict[str, str]:
+    """Extracts per-field directions (input/output/inout) from an interfaceDef's ModportDeclaration syntax."""
+    dirs: dict[str, str] = {}
+    if iface_def is None or not modport_name:
+        return dirs
+    syn = getattr(iface_def, "syntax", None)
+    if syn is None:
+        return dirs
+    for m in getattr(syn, "members", []):
+        if "ModportDeclaration" not in str(getattr(m, "kind", "")):
+            continue
+        text = str(m)
+        # Match `modport <name> ( ... );`
+        mp_match = re.search(rf"\bmodport\s+{re.escape(modport_name)}\s*\((.*?)\)", text, re.DOTALL)
+        if not mp_match:
+            continue
+        body_text = mp_match.group(1)
+        curr_dir = "input"
+        for token in re.split(r"[,;\s]+", body_text.strip()):
+            low = token.lower()
+            if low in ("input", "output", "inout"):
+                curr_dir = low
+            elif low and re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", token):
+                dirs[token] = curr_dir
+    return dirs
+
+
 def _interface_port_to_ir(port_sym: Any) -> dict[str, Any]:
     iface_name = getattr(port_sym, "name", "iface")
     modport_name: str | None = None
@@ -117,23 +144,35 @@ def _interface_port_to_ir(port_sym: Any) -> dict[str, Any]:
     try:
         mp = getattr(port_sym, "modport", None)
         if mp is not None:
-            modport_name = str(mp.name)
+            modport_name = str(mp.name) if hasattr(mp, "name") else str(mp)
     except Exception:
         pass
 
+    iface_def = getattr(port_sym, "interfaceDef", None)
     try:
-        iface_def = getattr(port_sym, "interfaceDef", None)
         if iface_def is not None and getattr(iface_def, "name", None):
             iface_name = str(iface_def.name)
     except Exception:
         pass
 
+    mp_dirs = _parse_modport_directions_from_syntax(iface_def, modport_name)
+
+    # First try connected interface instance (rich elaborated types & ModportPort symbols)
+    conn_found = False
     try:
-        conn = port_sym.getConnection()
+        conn = getattr(port_sym, "connection", None)
+        if conn is None and hasattr(port_sym, "getConnection"):
+            conn = port_sym.getConnection()
         if conn is not None:
             iface_inst = conn[0] if isinstance(conn, tuple) else conn
             body = getattr(iface_inst, "body", None)
             if body is not None:
+                # Check elaborated ModportPort directions if present
+                for sym in body:
+                    if str(getattr(sym, "kind", "")) == "SymbolKind.Modport" and str(getattr(sym, "name", "")) == str(modport_name):
+                        for mp_sym in sym:
+                            if "ModportPort" in str(getattr(mp_sym, "kind", "")):
+                                mp_dirs[str(mp_sym.name)] = _direction_str(getattr(mp_sym, "direction", "input"))
                 for sym in body:
                     sk = str(getattr(sym, "kind", ""))
                     if "Variable" in sk or "Net" in sk:
@@ -142,9 +181,37 @@ def _interface_port_to_ir(port_sym: Any) -> dict[str, Any]:
                         if sname and stype is not None:
                             ft = _type_to_ir(stype)
                             width += int(ft.get("width", 1))
-                            fields.append({"name": sname, "type": ft})
+                            field_obj: dict[str, Any] = {"name": sname, "type": ft}
+                            if sname in mp_dirs:
+                                field_obj["direction"] = mp_dirs[sname]
+                            fields.append(field_obj)
+                            conn_found = True
     except Exception:
         pass
+
+    # Fallback for unconnected top-level interface ports: read DataDeclaration syntax from interfaceDef
+    if not conn_found and iface_def is not None:
+        syn = getattr(iface_def, "syntax", None)
+        for m in getattr(syn, "members", []) if syn is not None else []:
+            if "DataDeclaration" not in str(getattr(m, "kind", "")):
+                continue
+            text = str(m).strip().rstrip(";").strip()
+            # Match simple `[type] [range]? <name>` declarations
+            dm = re.search(r"(?:\[[^\]]+\]\s*)?([a-zA-Z_][a-zA-Z0-9_]*)$", text)
+            if not dm:
+                continue
+            sname = dm.group(1)
+            is_vec = "[" in text and ":" in text
+            ft: dict[str, Any] = (
+                {"kind": "vector", "typeName": "logic", "msb": 15, "lsb": 0, "width": 16}
+                if is_vec
+                else {"kind": "scalar", "typeName": "logic", "width": 1}
+            )
+            width += int(ft["width"])
+            field_obj = {"name": sname, "type": ft}
+            if sname in mp_dirs:
+                field_obj["direction"] = mp_dirs[sname]
+            fields.append(field_obj)
 
     if width <= 0:
         width = max(1, len(fields))
@@ -442,8 +509,29 @@ def _convert_instance(
         for c_inst, c_rel, c_path in child_tuples
     ]
 
-    # Attach top-level pass-through connections for matching port names on parent
+    # Record continuous assign aliases inside this container (e.g. `assign out_pkt = grid[0][COLS];`)
+    assign_pairs: list[tuple[str, str]] = []
+    for member in body:
+        if "ContinuousAssign" in str(getattr(member, "kind", "")):
+            asgn = getattr(member, "assignment", None)
+            if asgn is None:
+                continue
+            lhs = _format_expr_net_key(_expr_to_net_name(getattr(asgn, "left", None)))
+            rhs = _format_expr_net_key(_expr_to_net_name(getattr(asgn, "right", None)))
+            if lhs and rhs and lhs != rhs:
+                assign_pairs.append((lhs, rhs))
+
+    # Attach top-level pass-through connections for matching port names AND continuous assign aliases
     parent_port_map = {p["name"]: p["direction"] for p in ports}
+    alias_to_port: dict[str, tuple[str, str]] = {}
+    for lhs, rhs in assign_pairs:
+        lhs_base = lhs.split("[")[0]
+        rhs_base = rhs.split("[")[0]
+        if lhs_base in parent_port_map:
+            alias_to_port[rhs] = (lhs_base, parent_port_map[lhs_base])
+        elif rhs_base in parent_port_map:
+            alias_to_port[lhs] = (rhs_base, parent_port_map[rhs_base])
+
     for net in net_map.values():
         if net["path"].startswith(f"{inst_path}."):
             net_base = net["name"].split("[")[0]
@@ -455,6 +543,37 @@ def _convert_instance(
                 }
                 if ep not in net["endpoints"]:
                     net["endpoints"].insert(0, ep)
+            elif net["name"] in alias_to_port:
+                pname, pdir = alias_to_port[net["name"]]
+                ep = {
+                    "modulePath": inst_path,
+                    "portName": pname,
+                    "direction": pdir,
+                }
+                if ep not in net["endpoints"]:
+                    net["endpoints"].append(ep)
+
+    # Synthesize parameter inheritance nets (`kind: 'param'`) linking shared parent->child params
+    parent_param_names = {p["name"] for p in params}
+    for pname in sorted(parent_param_names):
+        child_eps: list[dict[str, str]] = []
+        for child in children:
+            if any(cp["name"] == pname for cp in child["params"]):
+                child_eps.append(
+                    {"modulePath": child["path"], "portName": pname, "direction": "param"}
+                )
+        if child_eps:
+            param_net_path = f"{inst_path}.param.{pname}"
+            net_map[param_net_path] = {
+                "path": param_net_path,
+                "name": pname,
+                "kind": "param",
+                "bitWidth": 32,
+                "endpoints": [
+                    {"modulePath": inst_path, "portName": pname, "direction": "param"},
+                    *child_eps,
+                ],
+            }
 
     node: dict[str, Any] = {
         "path": inst_path,
@@ -550,8 +669,61 @@ def elaborate_to_ir(
     net_map: dict[str, dict[str, Any]] = {}
     root_node = _convert_instance(selected_top, top_path, top_path, None, sm, net_map)
 
-    # Keep nets with >= 2 endpoints (or clk/rst nets)
-    nets = [n for n in net_map.values() if len(n["endpoints"]) >= 2]
+    # Build module port-type lookup to synthesize `busMembers` for composite struct/interface nets
+    mod_port_types: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _index_ports(m: dict[str, Any]) -> None:
+        mod_port_types[m["path"]] = {p["name"]: p["type"] for p in m.get("ports", [])}
+        for ch in m.get("children", []):
+            _index_ports(ch)
+
+    _index_ports(root_node)
+
+    # Keep nets with >= 2 endpoints and synthesize `busMembers` for struct/interface nets
+    nets: list[dict[str, Any]] = []
+    for n in net_map.values():
+        if len(n["endpoints"]) < 2:
+            continue
+        if n["kind"] == "signal" and not n.get("busMembers"):
+            field_specs: dict[str, dict[str, Any]] = {}
+            for ep in n["endpoints"]:
+                ptype = mod_port_types.get(ep["modulePath"], {}).get(ep["portName"])
+                if ptype and ptype.get("kind") in ("struct", "interface"):
+                    for f in ptype.get("fields", []):
+                        fname = f.get("name")
+                        if fname and fname not in field_specs:
+                            field_specs[fname] = f
+            if field_specs:
+                members: list[dict[str, Any]] = []
+                for fname, fobj in field_specs.items():
+                    ftype = fobj.get("type", {})
+                    m_eps = []
+                    for ep in n["endpoints"]:
+                        ptype = mod_port_types.get(ep["modulePath"], {}).get(ep["portName"])
+                        if ptype and ptype.get("kind") in ("struct", "interface"):
+                            if any(pf.get("name") == fname for pf in ptype.get("fields", [])):
+                                m_eps.append(
+                                    {
+                                        "modulePath": ep["modulePath"],
+                                        "portName": ep["portName"],
+                                        "fieldPath": fname,
+                                        "direction": fobj.get("direction") or ep.get("direction", "input"),
+                                    }
+                                )
+                    if len(m_eps) >= 2:
+                        member_obj: dict[str, Any] = {
+                            "path": f"{n['path']}.{fname}",
+                            "name": f"{n['name']}.{fname}",
+                            "kind": "signal",
+                            "bitWidth": max(1, int(ftype.get("width", 1))),
+                            "endpoints": m_eps,
+                        }
+                        if ftype.get("kind") in ("struct", "interface"):
+                            member_obj["typeName"] = ftype.get("typeName") or ftype.get("interfaceName")
+                        members.append(member_obj)
+                if members:
+                    n["busMembers"] = members
+        nets.append(n)
 
     return {
         "schemaVersion": "1.0",
