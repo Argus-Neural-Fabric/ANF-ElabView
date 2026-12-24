@@ -49,7 +49,7 @@ export function HelpModals() {
         <div className="modal-card" onClick={(e) => e.stopPropagation()}>
           <div className="modal-title">{t('help.aboutTitle')}</div>
           <div className="modal-desc">{t('help.aboutBody')}</div>
-          <div className="insp-path">ANF-ElabView v0.4.0-rc.1 · Design IR v1.0 · Apache-2.0</div>
+          <div className="insp-path">ANF-ElabView v0.4.0-rc.2 · Design IR v1.0 · Apache-2.0</div>
           <div className="modal-actions">
             <button
               className="chip-btn primary"
