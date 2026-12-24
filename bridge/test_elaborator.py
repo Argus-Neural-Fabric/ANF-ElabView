@@ -57,6 +57,69 @@ def test_elaborates_tiny_systolic_default():
     assert len(param_nets[0]["endpoints"]) == 7  # top + 6 PEs
 
 
+def test_blackbox_primitives_interface_nets_and_readonly(tmp_path: Path):
+    pkg_dir = tmp_path / "pkg"
+    if_dir = tmp_path / "if"
+    rtl_dir = tmp_path / "rtl"
+    pkg_dir.mkdir()
+    if_dir.mkdir()
+    rtl_dir.mkdir()
+
+    (pkg_dir / "demo_pkg.sv").write_text(
+        "package demo_pkg; typedef struct packed { logic [7:0] d; logic v; } pkt_t; endpackage\n",
+        encoding="utf-8",
+    )
+    (if_dir / "demo_if.sv").write_text(
+        "interface demo_bus_if;\n  logic [7:0] data;\n  logic valid;\n"
+        "  modport master (output data, valid);\n"
+        "  modport slave  (input  data, valid);\nendinterface\n",
+        encoding="utf-8",
+    )
+    (rtl_dir / "top_mod.sv").write_text(
+        "module prod(input logic clk, demo_bus_if.master bus_o); endmodule\n"
+        "module cons(input logic clk, demo_bus_if.slave  bus_i); endmodule\n"
+        "module top_mod(input logic clk, input logic rst_n, output logic dout);\n"
+        "  demo_bus_if u_bus();\n"
+        "  prod u_p(.clk(clk), .bus_o(u_bus));\n"
+        "  cons u_c(.clk(clk), .bus_i(u_bus));\n"
+        "  vendor_sram_prim u_ram(.clka(clk), .rstb(rst_n), .doutb(dout));\n"
+        "endmodule\n",
+        encoding="utf-8",
+    )
+
+    before_snapshot = {
+        str(p.relative_to(tmp_path)): p.stat().st_mtime_ns
+        for p in sorted(tmp_path.rglob("*"))
+        if p.is_file()
+    }
+
+    ir = elaborate_to_ir(top_module="top_mod", files=[str(tmp_path)])
+    root = ir["root"]
+    children = {c["name"]: c for c in root["children"]}
+
+    # Unresolved vendor primitive emitted as blackbox
+    assert "u_ram" in children
+    assert children["u_ram"].get("isBlackbox") is True
+    assert children["u_ram"]["moduleName"] == "vendor_sram_prim"
+    assert ir["metadata"]["diagnostics"]["blackboxCount"] == 1
+    assert "vendor_sram_prim" in ir["metadata"]["diagnostics"]["blackboxes"]
+
+    # Interface ArbitrarySymbol net connects prod -> cons cleanly with master/slave directions
+    u_bus_nets = [n for n in ir["nets"] if n["name"] == "u_bus"]
+    assert len(u_bus_nets) == 1
+    ep_dirs = {ep["modulePath"]: ep["direction"] for ep in u_bus_nets[0]["endpoints"]}
+    assert ep_dirs["top_mod.u_p"] == "output"
+    assert ep_dirs["top_mod.u_c"] == "input"
+
+    # Strict read-only guarantee: source directory is completely untouched
+    after_snapshot = {
+        str(p.relative_to(tmp_path)): p.stat().st_mtime_ns
+        for p in sorted(tmp_path.rglob("*"))
+        if p.is_file()
+    }
+    assert after_snapshot == before_snapshot
+
+
 def test_elaborates_with_parameter_overrides():
     ir = elaborate_to_ir(
         top_module="tiny_systolic_top",
