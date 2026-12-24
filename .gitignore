@@ -4,6 +4,10 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
+dist-singlefile/
+release-dist/
+build/
+*.spec
 *.local
 
 # Logs

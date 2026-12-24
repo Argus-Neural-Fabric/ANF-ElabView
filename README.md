@@ -56,3 +56,4 @@ See [docs/bridge.md](docs/bridge.md) for setup, HTTP API, and CLI usage.
 - [docs/ir-schema.md](docs/ir-schema.md) — Elaborated Design IR v1.0 & snapshot format
 - [docs/i18n.md](docs/i18n.md) — Adding community language packs
 - [docs/bridge.md](docs/bridge.md) — Real `pyslang` SystemVerilog Elaboration Bridge
+- [docs/release.md](docs/release.md) — Portable executable & single-file offline HTML viewer builds
