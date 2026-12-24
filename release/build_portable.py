@@ -68,6 +68,8 @@ def main() -> None:
         add_data,
         "--collect-all",
         "pyslang",
+        "--collect-all",
+        "nanobind_backend",
         "--hidden-import",
         "uvicorn.logging",
         "--hidden-import",
