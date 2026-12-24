@@ -14,13 +14,16 @@ export function MetaPromptModal() {
     if (state.metaPrompt.kind === 'alias') {
       const first = state.metaPrompt.targets.modules[0] ?? state.metaPrompt.targets.nets[0];
       setText(first ? (state.viewState.aliases[first] ?? '') : '');
+    } else if (state.metaPrompt.kind === 'rename-hier' && state.metaPrompt.targetId) {
+      const vh = state.viewState.virtualHierarchies.find((x) => x.id === state.metaPrompt!.targetId);
+      setText(vh?.name ?? '');
     } else {
       setText('');
     }
-  }, [state.metaPrompt, state.viewState.aliases]);
+  }, [state.metaPrompt, state.viewState.aliases, state.viewState.virtualHierarchies]);
 
   if (!state.metaPrompt) return null;
-  const { kind, targets } = state.metaPrompt;
+  const { kind, targets, targetId } = state.metaPrompt;
 
   const title =
     kind === 'alias'
@@ -29,6 +32,8 @@ export function MetaPromptModal() {
       ? t('modal.setColorTitle')
       : kind === 'create-hier'
       ? t('modal.createHierTitle')
+      : kind === 'rename-hier'
+      ? t('modal.renameHierTitle')
       : kind === 'create-bus'
       ? t('modal.createBusTitle')
       : t('modal.addSignalSetTitle');
@@ -38,7 +43,7 @@ export function MetaPromptModal() {
       ? Tag
       : kind === 'color'
       ? Palette
-      : kind === 'create-hier'
+      : kind === 'create-hier' || kind === 'rename-hier'
       ? Layers
       : kind === 'create-bus'
       ? Cable
@@ -55,6 +60,13 @@ export function MetaPromptModal() {
         name: val,
         memberPaths: targets.modules,
         toastText: t('toast.groupCreated', { name: val }),
+      });
+    } else if (kind === 'rename-hier' && val && targetId) {
+      dispatch({
+        type: 'RENAME_VIRTUAL_HIER',
+        id: targetId,
+        name: val,
+        toastText: t('toast.groupRenamed', { name: val }),
       });
     } else if (kind === 'create-bus' && val) {
       dispatch({
@@ -78,7 +90,7 @@ export function MetaPromptModal() {
     <div className="modal-backdrop" onClick={() => dispatch({ type: 'CLOSE_META_PROMPT' })}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">
-          <Icon size={16} />
+          <Icon size={15} />
           <span>{title}</span>
         </div>
 
@@ -89,7 +101,7 @@ export function MetaPromptModal() {
                 <button
                   key={hex}
                   className="swatch-btn"
-                  style={{ background: hex, width: 32, height: 32 }}
+                  style={{ background: hex, width: 26, height: 26 }}
                   onClick={() => {
                     dispatch({
                       type: 'SET_COLOR',
@@ -130,7 +142,7 @@ export function MetaPromptModal() {
               placeholder={
                 kind === 'alias'
                   ? t('modal.aliasPlaceholder')
-                  : kind === 'create-hier'
+                  : kind === 'create-hier' || kind === 'rename-hier'
                   ? t('modal.hierPlaceholder')
                   : kind === 'create-bus'
                   ? t('modal.busPlaceholder')
@@ -179,7 +191,7 @@ export function MetaPromptModal() {
                 {t('modal.cancel')}
               </button>
               <button type="submit" className="chip-btn primary">
-                {kind === 'alias' ? t('modal.applyAlias') : t('modal.create')}
+                {kind === 'alias' || kind === 'rename-hier' ? t('modal.apply') : t('modal.create')}
               </button>
             </div>
           </form>

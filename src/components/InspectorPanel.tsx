@@ -5,11 +5,13 @@ import {
   ChevronRight,
   FileCode2,
   Layers,
+  Pencil,
   Plus,
   Radio,
   RotateCcw,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   formatPortTypeLabel,
@@ -196,8 +198,8 @@ export function InspectorPanel() {
   const absCount = allVHs.length + allBuses.length + state.viewState.signalSets.length;
 
   return (
-    <aside className="sidebar-right">
-      <div className="panel-header" style={{ padding: '0 8px' }}>
+    <aside className="sidebar-right" style={{ width: state.panels.rightWidth }}>
+      <div className="panel-header" style={{ padding: '0 6px' }}>
         <div className="insp-tabs">
           <button
             className={`insp-tab ${state.inspectorTab === 'inspect' ? 'active' : ''}`}
@@ -213,9 +215,19 @@ export function InspectorPanel() {
             {absCount > 0 && <span className="insp-tab-badge">{absCount}</span>}
           </button>
         </div>
-        <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
-          {multiCount > 0 ? t('inspector.selectedCount', { count: multiCount }) : t('inspector.overview')}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+            {multiCount > 0 ? t('inspector.selectedCount', { count: multiCount }) : ''}
+          </span>
+          <button
+            className="icon-btn"
+            onClick={() => dispatch({ type: 'SET_PANEL_LAYOUT', patch: { rightOpen: false } })}
+            title={t('quick.toggleRight')}
+            aria-label={t('quick.toggleRight')}
+          >
+            <X size={12} />
+          </button>
+        </div>
       </div>
 
       <div className="panel-scroll">
@@ -389,16 +401,48 @@ export function InspectorPanel() {
                         {vh.fromRuleId && <span className="brand-tag">{t('abs.ruleBadge')}</span>}
                         <span className="abs-meta">{t('abs.membersCount', { count: vh.memberPaths.length })}</span>
                         {!vh.fromRuleId && (
-                          <button
-                            className="icon-btn"
-                            onClick={() => dispatch({ type: 'DELETE_VIRTUAL_HIER', id: vh.id })}
-                            aria-label={t('abs.deleteAria')}
-                          >
-                            <Trash2 size={12} />
-                          </button>
+                          <>
+                            <button
+                              className="icon-btn"
+                              onClick={() =>
+                                dispatch({
+                                  type: 'OPEN_META_PROMPT',
+                                  kind: 'rename-hier',
+                                  targets: { modules: [], nets: [] },
+                                  targetId: vh.id,
+                                })
+                              }
+                              aria-label={t('abs.renameAria')}
+                              title={t('abs.renameAria')}
+                            >
+                              <Pencil size={11} />
+                            </button>
+                            <button
+                              className="icon-btn"
+                              onClick={() => dispatch({ type: 'DELETE_VIRTUAL_HIER', id: vh.id })}
+                              aria-label={t('abs.deleteAria')}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
+                    {!vh.fromRuleId && (
+                      <div className="swatch-row" style={{ marginTop: 5, gap: 4 }}>
+                        {CUSTOM_COLOR_PALETTE.slice(0, 6).map((hex) => (
+                          <button
+                            key={hex}
+                            className={`swatch-btn ${vh.color === hex ? 'active' : ''}`}
+                            style={{ background: hex, width: 14, height: 14 }}
+                            onClick={() =>
+                              dispatch({ type: 'UPDATE_VIRTUAL_HIER_COLOR', id: vh.id, color: hex })
+                            }
+                            aria-label={t('abs.colorAria')}
+                          />
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))
               )}

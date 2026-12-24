@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Cpu, Layers } from 'lucide-react';
+import { ChevronDown, ChevronRight, Cpu, Layers, X } from 'lucide-react';
 import type { ModuleInstance } from '../ir/types';
 import { useI18n } from '../i18n';
 import { useAppStore } from '../state/store';
@@ -96,12 +96,22 @@ export function HierarchySidebar() {
   };
 
   return (
-    <aside className="sidebar-left">
+    <aside className="sidebar-left" style={{ width: state.panels.leftWidth }}>
       <div className="panel-header">
         <span>{t('sidebar.hierarchy')}</span>
-        <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-          {state.design.topPath}
-        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', fontSize: 10 }}>
+            {state.design.topPath}
+          </span>
+          <button
+            className="icon-btn"
+            onClick={() => dispatch({ type: 'SET_PANEL_LAYOUT', patch: { leftOpen: false } })}
+            title={t('quick.toggleLeft')}
+            aria-label={t('quick.toggleLeft')}
+          >
+            <X size={12} />
+          </button>
+        </div>
       </div>
       <div className="search-box">
         <input

@@ -48,7 +48,7 @@ export function SourceDrawer() {
     }
   }, [state.sourceDrawer.open, state.sourceDrawer.file, state.sourceDrawer.line]);
 
-  if (!state.sourceDrawer.open) return null;
+  if (!state.panels.bottomOpen) return null;
 
   const openInIde = () => {
     if (!file) return;
@@ -69,7 +69,7 @@ export function SourceDrawer() {
   };
 
   return (
-    <section className="source-drawer">
+    <section className="source-drawer" style={{ height: state.panels.bottomHeight }}>
       <div className="source-header">
         <div className="source-title">
           <FileCode2 size={14} style={{ color: 'var(--accent)' }} />
