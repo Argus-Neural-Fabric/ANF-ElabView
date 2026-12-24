@@ -106,6 +106,39 @@ describe('Constrained column layout & wire router', () => {
     expect(col0[0]).toBe('soc_top.u_mem_subsys');
   });
 
+  it('preserves relative 2x2 block offsets when multi-dragging across columns', () => {
+    const design = elaborateSystolicArray({ ROWS: 4, COLS: 4 });
+    const initial = computeLayout(design, baseView());
+    const guides = initial.columnGuides.filter((g) => g.containerPath === 'top.u_array');
+    const currentCols = guides.map((g) => ({
+      colIndex: g.colIndex,
+      orderedModulePaths: g.slots.filter((s) => s.modulePath).map((s) => s.modulePath!),
+    }));
+
+    // Select a 2x2 block: (row 0..1, col 0..1)
+    const p00 = 'top.u_array.gen_row[0].gen_col[0].u_pe';
+    const p01 = 'top.u_array.gen_row[0].gen_col[1].u_pe';
+    const p10 = 'top.u_array.gen_row[1].gen_col[0].u_pe';
+    const p11 = 'top.u_array.gen_row[1].gen_col[1].u_pe';
+
+    // Shift anchor p00 right by 1 column (col 0 -> col 1)
+    const nextOverrides = applyConstrainedMove(
+      {},
+      'top.u_array',
+      [p00, p01, p10, p11],
+      1,
+      0,
+      currentCols,
+      p00
+    );
+
+    // Relative column delta (+1) kept: p00/p10 moved to col 1, p01/p11 moved to col 2!
+    expect(nextOverrides['top.u_array'][p00].col).toBe(1);
+    expect(nextOverrides['top.u_array'][p10].col).toBe(1);
+    expect(nextOverrides['top.u_array'][p01].col).toBe(2);
+    expect(nextOverrides['top.u_array'][p11].col).toBe(2);
+  });
+
   it('replaces terminalized nets with virtual terminal badges and zero physical wires', () => {
     const design = elaborateSystolicArray({ ROWS: 2, COLS: 2 });
     const layout = computeLayout(design, baseView({ terminalizedNets: { 'top.clk': true } }));
