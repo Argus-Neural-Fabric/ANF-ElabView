@@ -29,7 +29,7 @@ Outputs are written to `release-dist/`.
 
 ## Automated Releases (GitHub Actions)
 
-Pushing a version tag (`v*`, e.g. `v0.3.0`) triggers [.github/workflows/release.yml](../.github/workflows/release.yml) to build and attach:
+Pushing a version tag (`v*`, e.g. `v0.4.0` or pre-release `v0.4.0-rc.1`) triggers [.github/workflows/release.yml](../.github/workflows/release.yml) to build and attach the artifacts below. Tags containing `-` are automatically marked as GitHub **Pre-releases**.
 - `ANF-ElabView-Viewer.html`
 - `anf-elabview-linux-x64`
 - `anf-elabview-windows-x64.exe`
