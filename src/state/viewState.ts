@@ -469,7 +469,9 @@ export function importSnapshot(
 
 /**
  * Applies a constrained column move for one or more sibling modules inside `containerPath`.
- * Re-writes deterministic `order` indices so dragging preserves crisp column alignment.
+ * - Single-column selection: inserts moving items cleanly at `(targetCol, targetOrder)`.
+ * - Multi-column selection (e.g. a 2x2 PE block): translates each selected module by
+ *   `(deltaCol, deltaOrder)` relative to `anchorPath` so the block's relative grid shape is preserved.
  */
 export function applyConstrainedMove(
   prevOverrides: Record<string, Record<string, ColumnOverrideEntry>>,
@@ -477,27 +479,76 @@ export function applyConstrainedMove(
   movingPaths: string[],
   targetCol: number,
   targetOrder: number,
-  currentColumns: Array<{ colIndex: number; orderedModulePaths: string[] }>
+  currentColumns: Array<{ colIndex: number; orderedModulePaths: string[] }>,
+  anchorPath?: string
 ): Record<string, Record<string, ColumnOverrideEntry>> {
   const movingSet = new Set(movingPaths);
   const nextContainer: Record<string, ColumnOverrideEntry> = {
     ...(prevOverrides[containerPath] ?? {}),
   };
 
+  const posByPath = new Map<string, { col: number; order: number }>();
   for (const col of currentColumns) {
     col.orderedModulePaths.forEach((p, idx) => {
       nextContainer[p] = { col: col.colIndex, order: idx };
+      posByPath.set(p, { col: col.colIndex, order: idx });
     });
   }
 
   const orderedMoving: string[] = [];
+  const movingCols = new Set<number>();
   for (const col of currentColumns) {
     for (const p of col.orderedModulePaths) {
-      if (movingSet.has(p)) orderedMoving.push(p);
+      if (movingSet.has(p)) {
+        orderedMoving.push(p);
+        movingCols.add(col.colIndex);
+      }
     }
   }
   if (orderedMoving.length === 0) return prevOverrides;
 
+  // Block-preserving 2D translation when selection spans 2+ distinct columns
+  if (movingCols.size >= 2) {
+    const anchor = (anchorPath ? posByPath.get(anchorPath) : undefined) ?? posByPath.get(orderedMoving[0]);
+    if (!anchor) return prevOverrides;
+    const snappedTargetOrder = Math.max(0, Math.round(targetOrder + 0.5));
+    const deltaCol = targetCol - anchor.col;
+    const deltaOrder = snappedTargetOrder - anchor.order;
+
+    // Group remaining static nodes per column
+    const buckets = new Map<number, Array<{ path: string; sortKey: number }>>();
+    const pushBucket = (c: number, path: string, sortKey: number) => {
+      const list = buckets.get(c);
+      if (list) list.push({ path, sortKey });
+      else buckets.set(c, [{ path, sortKey }]);
+    };
+
+    for (const col of currentColumns) {
+      col.orderedModulePaths.forEach((p, idx) => {
+        if (movingSet.has(p)) return;
+        pushBucket(col.colIndex, p, idx);
+      });
+    }
+    for (const p of orderedMoving) {
+      const orig = posByPath.get(p)!;
+      // Place translated items slightly ahead of static ties (-0.01) for crisp insertion
+      pushBucket(orig.col + deltaCol, p, orig.order + deltaOrder - 0.01);
+    }
+
+    for (const [colIdx, list] of buckets) {
+      list.sort((a, b) => a.sortKey - b.sortKey);
+      list.forEach((item, idx) => {
+        nextContainer[item.path] = { col: colIdx, order: idx };
+      });
+    }
+
+    return {
+      ...prevOverrides,
+      [containerPath]: nextContainer,
+    };
+  }
+
+  // Single-column selection: classic insert into target column
   const existingTarget =
     currentColumns
       .find((c) => c.colIndex === targetCol)

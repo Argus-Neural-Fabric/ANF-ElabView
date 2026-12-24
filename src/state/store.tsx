@@ -69,8 +69,65 @@ export type MetaPromptKind =
   | 'alias'
   | 'color'
   | 'create-hier'
+  | 'rename-hier'
   | 'create-bus'
   | 'add-signal-set';
+
+export type InteractionTool = 'pan' | 'select';
+
+export interface PanelLayoutState {
+  leftOpen: boolean;
+  rightOpen: boolean;
+  bottomOpen: boolean;
+  toolbarOpen: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  bottomHeight: number;
+}
+
+export interface ZoomCommand {
+  kind: 'in' | 'out' | 'reset';
+  id: number;
+}
+
+const PANELS_STORAGE_KEY = 'anf-elabview.panels';
+
+const DEFAULT_PANELS: PanelLayoutState = {
+  leftOpen: true,
+  rightOpen: true,
+  bottomOpen: false,
+  toolbarOpen: true,
+  leftWidth: 232,
+  rightWidth: 288,
+  bottomHeight: 220,
+};
+
+function loadInitialPanels(): PanelLayoutState {
+  try {
+    const raw = window.localStorage.getItem(PANELS_STORAGE_KEY);
+    if (!raw) return DEFAULT_PANELS;
+    const p = JSON.parse(raw) as Partial<PanelLayoutState>;
+    return {
+      leftOpen: typeof p.leftOpen === 'boolean' ? p.leftOpen : DEFAULT_PANELS.leftOpen,
+      rightOpen: typeof p.rightOpen === 'boolean' ? p.rightOpen : DEFAULT_PANELS.rightOpen,
+      bottomOpen: false,
+      toolbarOpen: typeof p.toolbarOpen === 'boolean' ? p.toolbarOpen : DEFAULT_PANELS.toolbarOpen,
+      leftWidth: typeof p.leftWidth === 'number' ? Math.max(170, Math.min(440, p.leftWidth)) : DEFAULT_PANELS.leftWidth,
+      rightWidth: typeof p.rightWidth === 'number' ? Math.max(220, Math.min(480, p.rightWidth)) : DEFAULT_PANELS.rightWidth,
+      bottomHeight: typeof p.bottomHeight === 'number' ? Math.max(120, Math.min(460, p.bottomHeight)) : DEFAULT_PANELS.bottomHeight,
+    };
+  } catch {
+    return DEFAULT_PANELS;
+  }
+}
+
+export function persistPanels(next: PanelLayoutState): void {
+  try {
+    window.localStorage.setItem(PANELS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface AppState {
   activeDemoId: string | null;
@@ -85,10 +142,15 @@ export interface AppState {
   theme: ThemeMode;
   toast: { id: number; text: string; tone: 'info' | 'success' | 'warn' } | null;
   fitRequestId: number;
+  zoomCommand: ZoomCommand | null;
   focusModuleRequest: { path: string; id: number } | null;
-  metaPrompt: { kind: MetaPromptKind; targets: SelectionState } | null;
+  metaPrompt: { kind: MetaPromptKind; targets: SelectionState; targetId?: string } | null;
   bridgeModalOpen: boolean;
+  shortcutsModalOpen: boolean;
+  aboutModalOpen: boolean;
   inspectorTab: 'inspect' | 'abstractions';
+  interactionTool: InteractionTool;
+  panels: PanelLayoutState;
 }
 
 type Action =
@@ -109,6 +171,7 @@ type Action =
   | { type: 'SET_IDE_CONFIG'; uriTemplate: string; workspaceRoot: string }
   // v0.2 Abstractions
   | { type: 'CREATE_VIRTUAL_HIER'; name: string; memberPaths: string[]; color?: string; toastText?: string }
+  | { type: 'RENAME_VIRTUAL_HIER'; id: string; name: string; toastText?: string }
   | { type: 'UPDATE_VIRTUAL_HIER_COLOR'; id: string; color: string }
   | { type: 'DELETE_VIRTUAL_HIER'; id: string }
   | { type: 'CREATE_CUSTOM_BUS'; name: string; memberIds: string[]; color?: string; toastText?: string }
@@ -132,8 +195,10 @@ type Action =
       targetCol: number;
       targetOrder: number;
       currentColumns: Array<{ colIndex: number; orderedModulePaths: string[] }>;
+      anchorPath?: string;
     }
   | { type: 'RESET_COLUMN'; containerPath: string; modulePaths: string[] }
+  | { type: 'RESET_ALL_COLUMNS'; toastText?: string }
   | { type: 'SELECT_MODULE'; path: string; additive: boolean }
   | { type: 'SELECT_NET'; path: string; additive: boolean }
   | { type: 'SET_SELECTION'; selection: SelectionState }
@@ -146,10 +211,16 @@ type Action =
   | { type: 'SET_PERF_WARNING'; state: PerfWarningState }
   | { type: 'OPEN_CONTEXT_MENU'; x: number; y: number }
   | { type: 'CLOSE_CONTEXT_MENU' }
-  | { type: 'OPEN_META_PROMPT'; kind: MetaPromptKind; targets: SelectionState }
+  | { type: 'OPEN_META_PROMPT'; kind: MetaPromptKind; targets: SelectionState; targetId?: string }
   | { type: 'CLOSE_META_PROMPT' }
   | { type: 'SET_BRIDGE_MODAL'; open: boolean }
+  | { type: 'SET_SHORTCUTS_MODAL'; open: boolean }
+  | { type: 'SET_ABOUT_MODAL'; open: boolean }
   | { type: 'SET_INSPECTOR_TAB'; tab: 'inspect' | 'abstractions' }
+  | { type: 'SET_INTERACTION_TOOL'; tool: InteractionTool }
+  | { type: 'SET_PANEL_LAYOUT'; patch: Partial<PanelLayoutState> }
+  | { type: 'TOGGLE_FOCUS_MODE' }
+  | { type: 'REQUEST_ZOOM'; kind: 'in' | 'out' | 'reset' }
   | { type: 'TOGGLE_THEME' }
   | { type: 'SHOW_TOAST'; text: string; tone?: 'info' | 'success' | 'warn' }
   | { type: 'CLEAR_TOAST' }
@@ -179,16 +250,22 @@ function createInitialState(): AppState {
     theme: 'dark',
     toast: null,
     fitRequestId: 1,
+    zoomCommand: null,
     focusModuleRequest: null,
     metaPrompt: null,
     bridgeModalOpen: false,
+    shortcutsModalOpen: false,
+    aboutModalOpen: false,
     inspectorTab: 'inspect',
+    interactionTool: 'pan',
+    panels: loadInitialPanels(),
   };
 }
 
 let toastSeq = 1;
 let focusSeq = 1;
 let entitySeq = 1;
+let zoomSeq = 1;
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${entitySeq++}`;
@@ -397,6 +474,21 @@ function appReducer(state: AppState, action: Action): AppState {
         viewState: {
           ...state.viewState,
           virtualHierarchies: [...state.viewState.virtualHierarchies, vh],
+        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+      };
+    }
+
+    case 'RENAME_VIRTUAL_HIER': {
+      const name = action.name.trim();
+      if (!name) return state;
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          virtualHierarchies: state.viewState.virtualHierarchies.map((vh) =>
+            vh.id === action.id ? { ...vh, name } : vh
+          ),
         },
         toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
       };
@@ -655,10 +747,18 @@ function appReducer(state: AppState, action: Action): AppState {
         action.movingPaths,
         action.targetCol,
         action.targetOrder,
-        action.currentColumns
+        action.currentColumns,
+        action.anchorPath
       );
       return { ...state, viewState: { ...state.viewState, columnOverrides: nextOverrides } };
     }
+
+    case 'RESET_ALL_COLUMNS':
+      return {
+        ...state,
+        viewState: { ...state.viewState, columnOverrides: {} },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'info' } : null,
+      };
 
     case 'RESET_COLUMN': {
       const existing = state.viewState.columnOverrides[action.containerPath];
@@ -721,14 +821,21 @@ function appReducer(state: AppState, action: Action): AppState {
     case 'SET_HOVER':
       return { ...state, hover: action.hover };
 
-    case 'OPEN_SOURCE':
+    case 'OPEN_SOURCE': {
+      const nextPanels = { ...state.panels, bottomOpen: true };
       return {
         ...state,
+        panels: nextPanels,
         sourceDrawer: { open: true, file: action.file, line: action.line, modulePath: action.modulePath },
       };
+    }
 
     case 'CLOSE_SOURCE':
-      return { ...state, sourceDrawer: { ...state.sourceDrawer, open: false } };
+      return {
+        ...state,
+        panels: { ...state.panels, bottomOpen: false },
+        sourceDrawer: { ...state.sourceDrawer, open: false },
+      };
 
     case 'SET_PERF_WARNING':
       return { ...state, perfWarning: action.state };
@@ -740,7 +847,10 @@ function appReducer(state: AppState, action: Action): AppState {
       return { ...state, contextMenu: { ...state.contextMenu, open: false } };
 
     case 'OPEN_META_PROMPT':
-      return { ...state, metaPrompt: { kind: action.kind, targets: action.targets } };
+      return {
+        ...state,
+        metaPrompt: { kind: action.kind, targets: action.targets, targetId: action.targetId },
+      };
 
     case 'CLOSE_META_PROMPT':
       return { ...state, metaPrompt: null };
@@ -748,8 +858,46 @@ function appReducer(state: AppState, action: Action): AppState {
     case 'SET_BRIDGE_MODAL':
       return { ...state, bridgeModalOpen: action.open };
 
+    case 'SET_SHORTCUTS_MODAL':
+      return { ...state, shortcutsModalOpen: action.open };
+
+    case 'SET_ABOUT_MODAL':
+      return { ...state, aboutModalOpen: action.open };
+
     case 'SET_INSPECTOR_TAB':
       return { ...state, inspectorTab: action.tab };
+
+    case 'SET_INTERACTION_TOOL':
+      return { ...state, interactionTool: action.tool };
+
+    case 'SET_PANEL_LAYOUT': {
+      const nextPanels = { ...state.panels, ...action.patch };
+      persistPanels(nextPanels);
+      return {
+        ...state,
+        panels: nextPanels,
+        sourceDrawer:
+          typeof action.patch.bottomOpen === 'boolean'
+            ? { ...state.sourceDrawer, open: action.patch.bottomOpen }
+            : state.sourceDrawer,
+      };
+    }
+
+    case 'TOGGLE_FOCUS_MODE': {
+      const anyOpen = state.panels.leftOpen || state.panels.rightOpen || state.panels.bottomOpen;
+      const nextPanels = anyOpen
+        ? { ...state.panels, leftOpen: false, rightOpen: false, bottomOpen: false }
+        : { ...state.panels, leftOpen: true, rightOpen: true };
+      persistPanels(nextPanels);
+      return {
+        ...state,
+        panels: nextPanels,
+        sourceDrawer: anyOpen ? { ...state.sourceDrawer, open: false } : state.sourceDrawer,
+      };
+    }
+
+    case 'REQUEST_ZOOM':
+      return { ...state, zoomCommand: { kind: action.kind, id: ++zoomSeq } };
 
     case 'TOGGLE_THEME':
       return { ...state, theme: state.theme === 'dark' ? 'light' : 'dark' };

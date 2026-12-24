@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useI18n } from '../i18n';
-import type { LayoutResult } from '../layout/types';
+import type { LayoutResult, Rect } from '../layout/types';
 import { useAppStore } from '../state/store';
 import {
   computeCenterOnRectCamera,
@@ -14,10 +13,11 @@ import { renderCanvas } from './renderer';
 
 interface CanvasViewportProps {
   layout: LayoutResult;
+  onZoomChange?: (zoom: number) => void;
 }
 
 interface ActivePointerInteraction {
-  mode: 'pan' | 'drag-modules';
+  mode: 'pan' | 'drag-modules' | 'marquee';
   startScreenX: number;
   startScreenY: number;
   startWorldX: number;
@@ -26,13 +26,27 @@ interface ActivePointerInteraction {
   startPanY: number;
   didMove: boolean;
   containerPath?: string;
+  anchorPath?: string;
   movingPaths: string[];
   dropTarget: DropTarget | null;
+  additive: boolean;
 }
 
-export function CanvasViewport({ layout }: CanvasViewportProps) {
+function rectsIntersect(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+function pointInRect(px: number, py: number, r: Rect): boolean {
+  return px >= r.x && px <= r.x + r.width && py >= r.y && py <= r.y + r.height;
+}
+
+export function CanvasViewport({ layout, onZoomChange }: CanvasViewportProps) {
   const { state, dispatch } = useAppStore();
-  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -48,16 +62,20 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
     offsetY: number;
     dropTarget: DropTarget | null;
   } | null>(null);
-  const [dragTick, setDragTick] = useState(0);
+  const marqueeRef = useRef<Rect | null>(null);
+  const [overlayTick, setOverlayTick] = useState(0);
 
-  // Track container dimensions for HiDPI sizing
+  useEffect(() => {
+    onZoomChange?.(camera.zoom);
+  }, [camera.zoom, onZoomChange]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const w = Math.max(200, Math.floor(entry.contentRect.width));
-        const h = Math.max(200, Math.floor(entry.contentRect.height));
+        const w = Math.max(160, Math.floor(entry.contentRect.width));
+        const h = Math.max(160, Math.floor(entry.contentRect.height));
         setSize({ width: w, height: h });
       }
     });
@@ -65,14 +83,26 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
     return () => ro.disconnect();
   }, []);
 
-  // Auto-fit when requested (initial load, demo switch, Fit button, parameter re-elaboration)
   useEffect(() => {
     if (size.width <= 0 || size.height <= 0) return;
     setCamera(computeFitCamera(layout.bounds, size.width, size.height, 44));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.fitRequestId, size.width > 0 && size.height > 0]);
 
-  // Center on module requested by Hierarchy Sidebar
+  useEffect(() => {
+    if (!state.zoomCommand) return;
+    const cx = size.width / 2;
+    const cy = size.height / 2;
+    if (state.zoomCommand.kind === 'in') {
+      setCamera((prev) => zoomAtPoint(prev, cx, cy, 1.2));
+    } else if (state.zoomCommand.kind === 'out') {
+      setCamera((prev) => zoomAtPoint(prev, cx, cy, 1 / 1.2));
+    } else {
+      setCamera((prev) => zoomAtPoint(prev, cx, cy, 1 / prev.zoom));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.zoomCommand]);
+
   useEffect(() => {
     if (!state.focusModuleRequest) return;
     const node = layout.nodeByPath.get(state.focusModuleRequest.path);
@@ -82,12 +112,12 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
     );
   }, [state.focusModuleRequest, layout.nodeByPath, size.width, size.height]);
 
-  // Keyboard shortcuts (Esc clears highlight/menu/selection, Space enables pan)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inInput =
-        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
       if (e.code === 'Space' && !inInput) {
         spacePressedRef.current = true;
         setCursorStyle('grab');
@@ -95,14 +125,43 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       if (e.key === 'Escape') {
         dispatch({ type: 'CLOSE_CONTEXT_MENU' });
         dispatch({ type: 'CLOSE_META_PROMPT' });
+        dispatch({ type: 'SET_SHORTCUTS_MODAL', open: false });
+        dispatch({ type: 'SET_ABOUT_MODAL', open: false });
         if (state.highlight.modules.size > 0 || state.highlight.nets.size > 0) {
           dispatch({ type: 'CLEAR_HIGHLIGHT' });
         } else {
           dispatch({ type: 'CLEAR_SELECTION' });
         }
       }
-      if ((e.key === 'f' || e.key === 'F') && !inInput && !e.ctrlKey && !e.metaKey) {
+      if (inInput) return;
+
+      if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey) {
         dispatch({ type: 'REQUEST_FIT' });
+      }
+      if ((e.key === '+' || e.key === '=') && !e.ctrlKey && !e.metaKey) {
+        dispatch({ type: 'REQUEST_ZOOM', kind: 'in' });
+      }
+      if (e.key === '-' && !e.ctrlKey && !e.metaKey) {
+        dispatch({ type: 'REQUEST_ZOOM', kind: 'out' });
+      }
+      if (e.key === '0' && !e.ctrlKey && !e.metaKey) {
+        dispatch({ type: 'REQUEST_ZOOM', kind: 'reset' });
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        dispatch({ type: 'SET_PANEL_LAYOUT', patch: { leftOpen: !state.panels.leftOpen } });
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        dispatch({ type: 'SET_PANEL_LAYOUT', patch: { rightOpen: !state.panels.rightOpen } });
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        dispatch({ type: 'SET_PANEL_LAYOUT', patch: { bottomOpen: !state.panels.bottomOpen } });
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault();
+        dispatch({ type: 'TOGGLE_FOCUS_MODE' });
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -117,9 +176,15 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [dispatch, state.highlight.modules.size, state.highlight.nets.size]);
+  }, [
+    dispatch,
+    state.highlight.modules.size,
+    state.highlight.nets.size,
+    state.panels.leftOpen,
+    state.panels.rightOpen,
+    state.panels.bottomOpen,
+  ]);
 
-  // Redraw Canvas 2D cleanly on state/camera/layout changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -144,6 +209,7 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       hover: state.hover,
       customColors: state.viewState.customColors,
       dragState: dragRenderRef.current,
+      marqueeRect: marqueeRef.current,
     });
   }, [
     layout,
@@ -154,7 +220,7 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
     state.highlight,
     state.hover,
     state.viewState.customColors,
-    dragTick,
+    overlayTick,
   ]);
 
   const getLocalCoords = (clientX: number, clientY: number) => {
@@ -164,14 +230,40 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button === 2) return; // Right-click handled by onContextMenu
+    if (e.button === 2) return;
     dispatch({ type: 'CLOSE_CONTEXT_MENU' });
 
     const { sx, sy } = getLocalCoords(e.clientX, e.clientY);
     const worldPt = screenToWorld(sx, sy, camera);
     const hit = hitTest(worldPt, layout, camera.zoom);
+    const additive = e.ctrlKey || e.metaKey;
 
-    // Middle click or Space+drag always pans
+    // Shift+Drag OR Box-Select tool on empty canvas starts marquee selection
+    const wantMarquee =
+      e.button === 0 &&
+      !spacePressedRef.current &&
+      (e.shiftKey || (state.interactionTool === 'select' && !hit));
+
+    if (wantMarquee) {
+      interactionRef.current = {
+        mode: 'marquee',
+        startScreenX: sx,
+        startScreenY: sy,
+        startWorldX: worldPt.x,
+        startWorldY: worldPt.y,
+        startPanX: camera.panX,
+        startPanY: camera.panY,
+        didMove: false,
+        movingPaths: [],
+        dropTarget: null,
+        additive,
+      };
+      marqueeRef.current = { x: worldPt.x, y: worldPt.y, width: 0, height: 0 };
+      setCursorStyle('crosshair');
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (e.button === 1 || spacePressedRef.current || !hit) {
       interactionRef.current = {
         mode: 'pan',
@@ -184,13 +276,13 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
         didMove: false,
         movingPaths: [],
         dropTarget: null,
+        additive: false,
       };
       setCursorStyle('grabbing');
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
 
-    // Immediate button hits
     if (hit.kind === 'collapse-btn') {
       dispatch({ type: 'TOGGLE_COLLAPSE', path: hit.node.path });
       return;
@@ -208,8 +300,6 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       return;
     }
 
-    const additive = e.ctrlKey || e.metaKey;
-
     if (hit.kind === 'wire') {
       dispatch({ type: 'SELECT_NET', path: hit.wire.netPath, additive });
       return;
@@ -225,7 +315,6 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
         dispatch({ type: 'SELECT_MODULE', path: clickedPath, additive });
       }
 
-      // Prepare constrained column drag if module has a parent container
       if (hit.node.parentPath) {
         const siblings = (
           alreadySelected && !additive ? state.selection.modules : [clickedPath]
@@ -241,8 +330,10 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
           startPanY: camera.panY,
           didMove: false,
           containerPath: hit.node.parentPath,
+          anchorPath: clickedPath,
           movingPaths: siblings,
           dropTarget: null,
+          additive: false,
         };
         e.currentTarget.setPointerCapture(e.pointerId);
       }
@@ -257,6 +348,18 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       const dxScreen = sx - active.startScreenX;
       const dyScreen = sy - active.startScreenY;
       if (Math.hypot(dxScreen, dyScreen) > 4) active.didMove = true;
+
+      if (active.mode === 'marquee') {
+        const wp = screenToWorld(sx, sy, camera);
+        marqueeRef.current = {
+          x: Math.min(active.startWorldX, wp.x),
+          y: Math.min(active.startWorldY, wp.y),
+          width: Math.abs(wp.x - active.startWorldX),
+          height: Math.abs(wp.y - active.startWorldY),
+        };
+        setOverlayTick((t) => t + 1);
+        return;
+      }
 
       if (active.mode === 'pan') {
         setCamera((prev) => ({
@@ -278,18 +381,23 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
           dropTarget,
         };
         setCursorStyle('grabbing');
-        setDragTick((t) => t + 1);
+        setOverlayTick((t) => t + 1);
         return;
       }
       return;
     }
 
-    // Hover tracking (decoupled from selection!)
     const worldPt = screenToWorld(sx, sy, camera);
     const hit = hitTest(worldPt, layout, camera.zoom);
     if (!hit) {
       if (state.hover.kind !== null) dispatch({ type: 'SET_HOVER', hover: { kind: null } });
-      setCursorStyle(spacePressedRef.current ? 'grab' : 'default');
+      setCursorStyle(
+        spacePressedRef.current
+          ? 'grab'
+          : state.interactionTool === 'select'
+          ? 'crosshair'
+          : 'default'
+      );
       return;
     }
 
@@ -321,6 +429,45 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
 
+    if (active?.mode === 'marquee') {
+      const box = marqueeRef.current;
+      marqueeRef.current = null;
+      if (box && active.didMove && box.width > 4 && box.height > 4) {
+        // Select leaf/collapsed modules first (ignore expanded parent containers so boxes pick inner PEs cleanly)
+        const matchedMods = layout.nodes
+          .filter((n) => n.parentPath !== null && (n.isLeaf || n.isCollapsed) && rectsIntersect(n.rect, box))
+          .map((n) => n.path);
+
+        if (matchedMods.length > 0) {
+          const nextMods = active.additive
+            ? Array.from(new Set([...state.selection.modules, ...matchedMods]))
+            : matchedMods;
+          dispatch({
+            type: 'SET_SELECTION',
+            selection: { modules: nextMods, nets: active.additive ? state.selection.nets : [] },
+          });
+        } else {
+          const matchedNets = Array.from(
+            new Set(
+              layout.wires
+                .filter((w) => pointInRect(w.labelPos.x, w.labelPos.y, box))
+                .map((w) => w.netPath)
+            )
+          );
+          const nextNets = active.additive
+            ? Array.from(new Set([...state.selection.nets, ...matchedNets]))
+            : matchedNets;
+          dispatch({
+            type: 'SET_SELECTION',
+            selection: { modules: active.additive ? state.selection.modules : [], nets: nextNets },
+          });
+        }
+      }
+      setOverlayTick((t) => t + 1);
+      setCursorStyle(state.interactionTool === 'select' ? 'crosshair' : 'default');
+      return;
+    }
+
     if (active?.mode === 'pan' && !active.didMove && e.button === 0) {
       dispatch({ type: 'CLEAR_SELECTION' });
     }
@@ -343,12 +490,19 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
         targetCol: active.dropTarget.targetCol,
         targetOrder: active.dropTarget.targetOrder,
         currentColumns,
+        anchorPath: active.anchorPath,
       });
     }
 
     dragRenderRef.current = null;
-    setDragTick((t) => t + 1);
-    setCursorStyle(spacePressedRef.current ? 'grab' : 'default');
+    setOverlayTick((t) => t + 1);
+    setCursorStyle(
+      spacePressedRef.current
+        ? 'grab'
+        : state.interactionTool === 'select'
+        ? 'crosshair'
+        : 'default'
+    );
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -357,6 +511,19 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
     const hit = hitTest(worldPt, layout, camera.zoom);
     if (hit?.kind === 'module' && hit.node.hasChildren) {
       dispatch({ type: 'TOGGLE_COLLAPSE', path: hit.node.path });
+      return;
+    }
+    if (hit?.kind === 'wire' && hit.wire.customBusId) {
+      dispatch({
+        type: 'TOGGLE_CUSTOM_BUS_COLLAPSED',
+        id: hit.wire.customBusId,
+        isRuleBus: hit.wire.customBusId.startsWith('rule_bus_'),
+        ruleId: hit.wire.customBusId.startsWith('rule_bus_')
+          ? hit.wire.customBusId.slice('rule_bus_'.length)
+          : undefined,
+        ruleName: hit.wire.name,
+        memberIds: hit.wire.customBusMemberPaths,
+      });
     }
   };
 
@@ -408,35 +575,6 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
         onWheel={handleWheel}
         onContextMenu={handleContextMenu}
       />
-
-      {/* Minimal HUD telemetry badge */}
-      <div className="canvas-hud">
-        <span>{Math.round(camera.zoom * 100)}%</span>
-        <span className="hud-sep">·</span>
-        <span>{layout.nodes.length} {t('hud.nodes')}</span>
-        <span className="hud-sep">·</span>
-        <span>{layout.wires.length} {t('hud.wires')}</span>
-        <span className="hud-sep">·</span>
-        <span>{layout.terminals.length} {t('hud.terms')}</span>
-        {layout.virtualGroups.length > 0 && (
-          <>
-            <span className="hud-sep">·</span>
-            <span>{layout.virtualGroups.length} {t('hud.groups')}</span>
-          </>
-        )}
-        {state.highlight.label && (
-          <>
-            <span className="hud-sep">·</span>
-            <button
-              className="hud-highlight-pill"
-              onClick={() => dispatch({ type: 'CLEAR_HIGHLIGHT' })}
-              title={t('hud.highlightClearTitle')}
-            >
-              {t('hud.highlightPrefix', { label: state.highlight.label })}
-            </button>
-          </>
-        )}
-      </div>
     </div>
   );
 }
