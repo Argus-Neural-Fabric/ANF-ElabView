@@ -22,3 +22,9 @@ Thumbs.db
 # Coverage
 coverage/
 *.tsbuildinfo
+
+# Python / bridge
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
