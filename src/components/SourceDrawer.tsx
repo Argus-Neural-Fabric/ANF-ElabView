@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { ExternalLink, FileCode2, X } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../state/store';
 
 const SV_KEYWORDS = /\b(module|endmodule|interface|endinterface|modport|package|endpackage|import|parameter|localparam|input|output|inout|logic|typedef|struct|packed|genvar|generate|endgenerate|for|begin|end|always_ff|if|else|posedge|negedge|int)\b/g;
@@ -35,6 +36,7 @@ function highlightSvLine(line: string): React.ReactNode {
 
 export function SourceDrawer() {
   const { state, dispatch } = useAppStore();
+  const { t } = useI18n();
   const hlRef = useRef<HTMLDivElement>(null);
 
   const file = state.sourceDrawer.file ? state.design.sources[state.sourceDrawer.file] : null;
@@ -60,8 +62,8 @@ export function SourceDrawer() {
     dispatch({
       type: 'SHOW_TOAST',
       text: rootClean
-        ? `Opening ${file.path}:${state.sourceDrawer.line} in IDE`
-        : 'Tip: Set Workspace Root in Inspector Overview for exact local IDE paths',
+        ? t('toast.ideOpening', { file: file.path, line: state.sourceDrawer.line })
+        : t('toast.ideTip'),
       tone: rootClean ? 'info' : 'warn',
     });
   };
@@ -71,7 +73,7 @@ export function SourceDrawer() {
       <div className="source-header">
         <div className="source-title">
           <FileCode2 size={14} style={{ color: 'var(--accent)' }} />
-          <span>{state.sourceDrawer.file ?? 'No source file'}</span>
+          <span>{state.sourceDrawer.file ?? t('source.noFile')}</span>
           <span style={{ color: 'var(--text-muted)' }}>:{state.sourceDrawer.line}</span>
           {state.sourceDrawer.modulePath && (
             <span className="brand-tag">{state.sourceDrawer.modulePath}</span>
@@ -80,12 +82,12 @@ export function SourceDrawer() {
         <div className="toolbar-group">
           <button className="chip-btn" onClick={openInIde} disabled={!file}>
             <ExternalLink size={12} />
-            Open in VS Code
+            {t('source.openVsCode')}
           </button>
           <button
             className="chip-btn"
             onClick={() => dispatch({ type: 'CLOSE_SOURCE' })}
-            aria-label="Close source drawer"
+            aria-label={t('source.closeAria')}
           >
             <X size={13} />
           </button>
@@ -95,7 +97,7 @@ export function SourceDrawer() {
       <div className="source-body">
         {!file ? (
           <div style={{ padding: 14, color: 'var(--text-muted)' }}>
-            Source file is not embedded in this IR document.
+            {t('source.notEmbedded')}
           </div>
         ) : (
           lines.map((line, idx) => {

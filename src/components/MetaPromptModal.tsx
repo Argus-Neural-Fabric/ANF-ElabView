@@ -1,61 +1,88 @@
 import { useEffect, useState } from 'react';
-import { Palette, Tag } from 'lucide-react';
+import { Cable, Layers, Palette, Radio, Tag } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { CUSTOM_COLOR_PALETTE } from '../state/viewState';
 import { useAppStore } from '../state/store';
 
 export function MetaPromptModal() {
   const { state, dispatch } = useAppStore();
-  const [alias, setAlias] = useState('');
+  const { t } = useI18n();
+  const [text, setText] = useState('');
 
   useEffect(() => {
     if (!state.metaPrompt) return;
-    const first = state.metaPrompt.targets.modules[0] ?? state.metaPrompt.targets.nets[0];
-    setAlias(first ? (state.viewState.aliases[first] ?? '') : '');
+    if (state.metaPrompt.kind === 'alias') {
+      const first = state.metaPrompt.targets.modules[0] ?? state.metaPrompt.targets.nets[0];
+      setText(first ? (state.viewState.aliases[first] ?? '') : '');
+    } else {
+      setText('');
+    }
   }, [state.metaPrompt, state.viewState.aliases]);
 
   if (!state.metaPrompt) return null;
   const { kind, targets } = state.metaPrompt;
 
+  const title =
+    kind === 'alias'
+      ? t('modal.setAliasTitle')
+      : kind === 'color'
+      ? t('modal.setColorTitle')
+      : kind === 'create-hier'
+      ? t('modal.createHierTitle')
+      : kind === 'create-bus'
+      ? t('modal.createBusTitle')
+      : t('modal.addSignalSetTitle');
+
+  const Icon =
+    kind === 'alias'
+      ? Tag
+      : kind === 'color'
+      ? Palette
+      : kind === 'create-hier'
+      ? Layers
+      : kind === 'create-bus'
+      ? Cable
+      : Radio;
+
+  const handleTextSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = text.trim();
+    if (kind === 'alias') {
+      dispatch({ type: 'SET_ALIAS', modules: targets.modules, nets: targets.nets, alias: text });
+    } else if (kind === 'create-hier' && val) {
+      dispatch({
+        type: 'CREATE_VIRTUAL_HIER',
+        name: val,
+        memberPaths: targets.modules,
+        toastText: t('toast.groupCreated', { name: val }),
+      });
+    } else if (kind === 'create-bus' && val) {
+      dispatch({
+        type: 'CREATE_CUSTOM_BUS',
+        name: val,
+        memberIds: targets.nets,
+        toastText: t('toast.busCreated', { name: val }),
+      });
+    } else if (kind === 'add-signal-set' && val) {
+      dispatch({
+        type: 'CREATE_OR_APPEND_SIGNAL_SET',
+        name: val,
+        netPaths: targets.nets,
+        toastText: t('toast.signalSetUpdated', { name: val }),
+      });
+    }
+    dispatch({ type: 'CLOSE_META_PROMPT' });
+  };
+
   return (
-    <div
-      className="modal-backdrop"
-      onClick={() => dispatch({ type: 'CLOSE_META_PROMPT' })}
-    >
+    <div className="modal-backdrop" onClick={() => dispatch({ type: 'CLOSE_META_PROMPT' })}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">
-          {kind === 'alias' ? <Tag size={16} /> : <Palette size={16} />}
-          <span>{kind === 'alias' ? 'Set Display Alias' : 'Choose Custom Color'}</span>
+          <Icon size={16} />
+          <span>{title}</span>
         </div>
 
-        {kind === 'alias' ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              dispatch({ type: 'SET_ALIAS', modules: targets.modules, nets: targets.nets, alias });
-              dispatch({ type: 'CLOSE_META_PROMPT' });
-            }}
-          >
-            <input
-              autoFocus
-              className="text-input"
-              placeholder="Leave empty to reset original name"
-              value={alias}
-              onChange={(e) => setAlias(e.target.value)}
-            />
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="chip-btn"
-                onClick={() => dispatch({ type: 'CLOSE_META_PROMPT' })}
-              >
-                Cancel
-              </button>
-              <button type="submit" className="chip-btn primary">
-                Apply Alias
-              </button>
-            </div>
-          </form>
-        ) : (
+        {kind === 'color' ? (
           <>
             <div className="swatch-row" style={{ marginTop: 10 }}>
               {CUSTOM_COLOR_PALETTE.map((hex) => (
@@ -88,13 +115,74 @@ export function MetaPromptModal() {
                   dispatch({ type: 'CLOSE_META_PROMPT' });
                 }}
               >
-                Reset Color
+                {t('modal.resetColor')}
               </button>
               <button className="chip-btn" onClick={() => dispatch({ type: 'CLOSE_META_PROMPT' })}>
-                Close
+                {t('modal.close')}
               </button>
             </div>
           </>
+        ) : (
+          <form onSubmit={handleTextSubmit}>
+            <input
+              autoFocus
+              className="text-input"
+              placeholder={
+                kind === 'alias'
+                  ? t('modal.aliasPlaceholder')
+                  : kind === 'create-hier'
+                  ? t('modal.hierPlaceholder')
+                  : kind === 'create-bus'
+                  ? t('modal.busPlaceholder')
+                  : t('modal.signalSetPlaceholder')
+              }
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+            />
+
+            {kind === 'add-signal-set' && state.viewState.signalSets.length > 0 && (
+              <div style={{ marginTop: 10 }}>
+                <div className="insp-label" style={{ marginBottom: 6 }}>
+                  {t('modal.existingSignalSet')}
+                </div>
+                {state.viewState.signalSets.map((ss) => (
+                  <button
+                    key={ss.id}
+                    type="button"
+                    className="list-item-btn"
+                    onClick={() => {
+                      dispatch({
+                        type: 'CREATE_OR_APPEND_SIGNAL_SET',
+                        name: ss.name,
+                        netPaths: targets.nets,
+                        existingId: ss.id,
+                        toastText: t('toast.signalSetUpdated', { name: ss.name }),
+                      });
+                      dispatch({ type: 'CLOSE_META_PROMPT' });
+                    }}
+                  >
+                    <span>{ss.name}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {t('abs.membersCount', { count: ss.netPaths.length })}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={() => dispatch({ type: 'CLOSE_META_PROMPT' })}
+              >
+                {t('modal.cancel')}
+              </button>
+              <button type="submit" className="chip-btn primary">
+                {kind === 'alias' ? t('modal.applyAlias') : t('modal.create')}
+              </button>
+            </div>
+          </form>
         )}
       </div>
     </div>

@@ -8,12 +8,12 @@ import { SourceDrawer } from './components/SourceDrawer';
 import { ContextMenu } from './components/ContextMenu';
 import { PerfWarningModal } from './components/PerfWarningModal';
 import { MetaPromptModal } from './components/MetaPromptModal';
+import { BridgeModal } from './components/BridgeModal';
 import { CanvasViewport } from './canvas/CanvasViewport';
 
 function WorkstationShell() {
-  const { state, dispatch } = useAppStore();
+  const { state, effectiveAbstractions, dispatch } = useAppStore();
 
-  // Memoize expensive layout & orthogonal routing so pan/zoom/hover/selection stay 60fps!
   const layout = useMemo(
     () =>
       computeLayout(state.design, {
@@ -24,6 +24,8 @@ function WorkstationShell() {
         terminalizedNets: state.viewState.terminalizedNets,
         aliases: state.viewState.aliases,
         showParamWiring: state.viewState.showParamWiring,
+        virtualHierarchies: effectiveAbstractions.virtualHierarchies,
+        customBuses: effectiveAbstractions.customBuses,
       }),
     [
       state.design,
@@ -34,10 +36,11 @@ function WorkstationShell() {
       state.viewState.terminalizedNets,
       state.viewState.aliases,
       state.viewState.showParamWiring,
+      effectiveAbstractions.virtualHierarchies,
+      effectiveAbstractions.customBuses,
     ]
   );
 
-  // Auto-dismiss transient toast notifications
   useEffect(() => {
     if (!state.toast) return;
     const timer = window.setTimeout(() => dispatch({ type: 'CLEAR_TOAST' }), 3400);
@@ -58,6 +61,7 @@ function WorkstationShell() {
       <ContextMenu />
       <PerfWarningModal />
       <MetaPromptModal />
+      <BridgeModal />
       {state.toast && <div className={`toast ${state.toast.tone}`}>{state.toast.text}</div>}
     </div>
   );

@@ -1,9 +1,11 @@
 import { useRef } from 'react';
 import {
   Camera,
+  Cpu,
   Download,
   FileJson,
   GitBranch,
+  Globe,
   Maximize2,
   Moon,
   Radio,
@@ -11,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { DEMO_REGISTRY } from '../demos';
+import { useI18n } from '../i18n';
 import { exportIRJson, parseIRJsonText } from '../ir/bridgeClient';
 import { exportSnapshot } from '../state/viewState';
 import { useAppStore } from '../state/store';
@@ -29,6 +32,7 @@ function triggerJsonDownload(filename: string, content: string): void {
 
 export function Toolbar() {
   const { state, dispatch, importSnapshotObject } = useAppStore();
+  const { locale, setLocale, locales, t } = useI18n();
   const irFileRef = useRef<HTMLInputElement>(null);
   const snapFileRef = useRef<HTMLInputElement>(null);
 
@@ -48,12 +52,17 @@ export function Toolbar() {
     if (!res.ok) {
       dispatch({
         type: 'SHOW_TOAST',
-        text: `Invalid IR JSON: ${res.errors[0]}`,
+        text: t('toast.invalidIr', { error: res.errors[0] }),
         tone: 'warn',
       });
       return;
     }
-    dispatch({ type: 'LOAD_DESIGN', design: res.design, demoId: null });
+    dispatch({
+      type: 'LOAD_DESIGN',
+      design: res.design,
+      demoId: null,
+      toastText: t('toast.loadedIr', { name: res.design.designName }),
+    });
   };
 
   const handleImportSnapshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -67,7 +76,7 @@ export function Toolbar() {
     } catch (err) {
       dispatch({
         type: 'SHOW_TOAST',
-        text: `Invalid snapshot JSON: ${err instanceof Error ? err.message : String(err)}`,
+        text: t('toast.invalidSnap', { error: err instanceof Error ? err.message : String(err) }),
         tone: 'warn',
       });
     }
@@ -81,13 +90,13 @@ export function Toolbar() {
     );
     const slug = state.design.topPath.replace(/[^a-zA-Z0-9_-]/g, '_');
     triggerJsonDownload(`${slug}.elabview-snapshot.json`, JSON.stringify(snap, null, 2));
-    dispatch({ type: 'SHOW_TOAST', text: 'Snapshot exported (path-anchored)', tone: 'success' });
+    dispatch({ type: 'SHOW_TOAST', text: t('toast.snapExported'), tone: 'success' });
   };
 
   const handleExportIR = () => {
     const slug = state.design.topPath.replace(/[^a-zA-Z0-9_-]/g, '_');
     triggerJsonDownload(`${slug}.design-ir.json`, exportIRJson(state.design));
-    dispatch({ type: 'SHOW_TOAST', text: 'Elaborated Design IR v1 exported', tone: 'success' });
+    dispatch({ type: 'SHOW_TOAST', text: t('toast.irExported'), tone: 'success' });
   };
 
   return (
@@ -96,7 +105,7 @@ export function Toolbar() {
         <div className="brand">
           <div className="brand-mark">EV</div>
           <span className="brand-name">ANF-ElabView</span>
-          <span className="brand-tag">IR v1.0</span>
+          <span className="brand-tag">{t('app.brandTag')}</span>
         </div>
 
         <select
@@ -104,10 +113,15 @@ export function Toolbar() {
           value={state.activeDemoId ?? '__custom__'}
           onChange={(e) => {
             if (e.target.value !== '__custom__') {
-              dispatch({ type: 'LOAD_DEMO', demoId: e.target.value });
+              const spec = DEMO_REGISTRY.find((d) => d.id === e.target.value);
+              dispatch({
+                type: 'LOAD_DEMO',
+                demoId: e.target.value,
+                toastText: spec ? t('toast.loadedDemo', { name: spec.label }) : undefined,
+              });
             }
           }}
-          aria-label="Select RTL design demo"
+          aria-label={t('app.demoAriaLabel')}
         >
           {DEMO_REGISTRY.map((d) => (
             <option key={d.id} value={d.id}>
@@ -119,35 +133,44 @@ export function Toolbar() {
 
         <div className="toolbar-divider" />
 
-        <button className="toolbar-btn" onClick={() => irFileRef.current?.click()} title="Import Elaborated Design IR JSON">
+        <button className="toolbar-btn" onClick={() => irFileRef.current?.click()} title={t('toolbar.importIrTitle')}>
           <FileJson size={14} />
-          Import IR
+          {t('toolbar.importIr')}
         </button>
-        <button className="toolbar-btn" onClick={handleExportIR} title="Export current Design IR JSON">
+        <button className="toolbar-btn" onClick={handleExportIR} title={t('toolbar.exportIrTitle')}>
           <Download size={14} />
-          Export IR
+          {t('toolbar.exportIr')}
         </button>
 
         <div className="toolbar-divider" />
 
-        <button className="toolbar-btn" onClick={() => snapFileRef.current?.click()} title="Import path-anchored view snapshot">
+        <button className="toolbar-btn" onClick={() => snapFileRef.current?.click()} title={t('toolbar.importSnapTitle')}>
           <Upload size={14} />
-          Import Snap
+          {t('toolbar.importSnap')}
         </button>
-        <button className="toolbar-btn" onClick={handleExportSnapshot} title="Export single-file view snapshot">
+        <button className="toolbar-btn" onClick={handleExportSnapshot} title={t('toolbar.exportSnapTitle')}>
           <Camera size={14} />
-          Export Snap
+          {t('toolbar.exportSnap')}
         </button>
       </div>
 
       <div className="toolbar-group">
         <button
+          className="toolbar-btn"
+          onClick={() => dispatch({ type: 'SET_BRIDGE_MODAL', open: true })}
+          title={t('toolbar.svBridgeTitle')}
+        >
+          <Cpu size={14} />
+          {t('toolbar.svBridge')}
+        </button>
+
+        <button
           className={`toolbar-btn ${state.viewState.showParamWiring ? 'active' : ''}`}
           onClick={() => dispatch({ type: 'TOGGLE_PARAM_WIRING' })}
-          title="Toggle physical top-edge parameter pins and inheritance wires"
+          title={t('toolbar.paramWiringTitle')}
         >
           <GitBranch size={14} />
-          Param Wiring
+          {t('toolbar.paramWiring')}
         </button>
 
         {clkRstNetPaths.length > 0 && (
@@ -158,29 +181,48 @@ export function Toolbar() {
                 type: 'SET_TERMINAL_BULK',
                 netPaths: clkRstNetPaths,
                 enabled: !allClkTerminalized,
+                toastText: !allClkTerminalized
+                  ? t('toast.terminalizedClk', { count: clkRstNetPaths.length })
+                  : t('toast.restoredClk', { count: clkRstNetPaths.length }),
               })
             }
-            title="Convert all clock/reset nets to virtual terminals (or restore wires)"
+            title={t('toolbar.clkTermsTitle')}
           >
             <Radio size={14} />
-            {allClkTerminalized ? 'clk/rst Terminals' : 'Terminalize clk/rst'}
+            {allClkTerminalized ? t('toolbar.clkTermsActive') : t('toolbar.clkTermsAction')}
           </button>
         )}
 
         <button
           className="toolbar-btn"
           onClick={() => dispatch({ type: 'REQUEST_FIT' })}
-          title="Fit entire design to viewport (F)"
+          title={t('toolbar.fitTitle')}
         >
           <Maximize2 size={14} />
-          Fit
+          {t('toolbar.fit')}
         </button>
+
+        <div className="toolbar-lang-wrap" title={t('toolbar.languageTitle')}>
+          <Globe size={13} style={{ color: 'var(--text-muted)' }} />
+          <select
+            className="toolbar-lang-select"
+            value={locale}
+            onChange={(e) => setLocale(e.target.value)}
+            aria-label={t('toolbar.languageTitle')}
+          >
+            {locales.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.nativeName}
+              </option>
+            ))}
+          </select>
+        </div>
 
         <button
           className="toolbar-btn"
           onClick={() => dispatch({ type: 'TOGGLE_THEME' })}
-          title="Switch Dark / Light theme"
-          aria-label="Toggle theme"
+          title={t('toolbar.themeTitle')}
+          aria-label={t('toolbar.themeTitle')}
         >
           {state.theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
         </button>

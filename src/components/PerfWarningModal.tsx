@@ -1,8 +1,10 @@
 import { AlertTriangle } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../state/store';
 
 export function PerfWarningModal() {
   const { state, designIndex, dispatch } = useAppStore();
+  const { t } = useI18n();
   if (!state.perfWarning.open) return null;
 
   return (
@@ -10,11 +12,14 @@ export function PerfWarningModal() {
       <div className="modal-card">
         <div className="modal-title">
           <AlertTriangle size={18} style={{ color: 'var(--warn)' }} />
-          <span>Large Hierarchy Expansion</span>
+          <span>{t('perf.title')}</span>
         </div>
         <div className="modal-desc">
-          Expanding <code>{state.perfWarning.targetPath}</code> and all descendants will render{' '}
-          <strong>{state.perfWarning.descendantCount}</strong> submodules simultaneously. Proceed?
+          {t('perf.descPrefix')}
+          <code>{state.perfWarning.targetPath}</code>
+          {t('perf.descMid')}
+          <strong>{state.perfWarning.descendantCount}</strong>
+          {t('perf.descSuffix')}
         </div>
         <div className="modal-actions">
           <button
@@ -26,7 +31,7 @@ export function PerfWarningModal() {
               })
             }
           >
-            Cancel
+            {t('perf.cancel')}
           </button>
           <button
             className="chip-btn primary"
@@ -38,7 +43,7 @@ export function PerfWarningModal() {
               })
             }
           >
-            Expand All
+            {t('perf.confirm')}
           </button>
         </div>
       </div>

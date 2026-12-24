@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useI18n } from '../i18n';
 import { computeContextMenuActions, type ContextMenuItem } from '../state/contextMenuActions';
 import { useAppStore } from '../state/store';
 
@@ -14,6 +15,7 @@ export function ContextMenu() {
     requestExpandAll,
     jumpToSourceForModule,
   } = useAppStore();
+  const { t } = useI18n();
 
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -52,7 +54,14 @@ export function ContextMenu() {
         break;
       case 'collapse-all':
         for (const mp of mods) {
-          dispatch({ type: 'COLLAPSE_ALL_DESCENDANTS', rootPath: mp, index: designIndex });
+          dispatch({
+            type: 'COLLAPSE_ALL_DESCENDANTS',
+            rootPath: mp,
+            index: designIndex,
+            toastText: t('toast.collapsedContainers', {
+              count: designIndex.descendantCountByPath.get(mp) ?? 1,
+            }),
+          });
         }
         break;
       case 'hl-nets-all':
@@ -84,6 +93,15 @@ export function ContextMenu() {
         break;
       case 'unterminalize-net':
         dispatch({ type: 'TOGGLE_TERMINAL', netPaths: nets, force: false });
+        break;
+      case 'create-virtual-hier':
+        dispatch({ type: 'OPEN_META_PROMPT', kind: 'create-hier', targets: { ...state.selection } });
+        break;
+      case 'create-custom-bus':
+        dispatch({ type: 'OPEN_META_PROMPT', kind: 'create-bus', targets: { ...state.selection } });
+        break;
+      case 'add-signal-set':
+        dispatch({ type: 'OPEN_META_PROMPT', kind: 'add-signal-set', targets: { ...state.selection } });
         break;
       case 'set-alias':
         dispatch({ type: 'OPEN_META_PROMPT', kind: 'alias', targets: { ...state.selection } });
@@ -119,22 +137,21 @@ export function ContextMenu() {
     }
   };
 
-  // Clamp position inside viewport
-  const left = Math.min(state.contextMenu.x, window.innerWidth - 240);
-  const top = Math.min(state.contextMenu.y, window.innerHeight - 360);
+  const left = Math.min(state.contextMenu.x, window.innerWidth - 250);
+  const top = Math.min(state.contextMenu.y, window.innerHeight - 380);
 
   return (
     <div ref={menuRef} className="context-menu" style={{ left, top }}>
       <div className="ctx-header">
         {totalSel > 1
-          ? `Common actions (${totalSel} selected)`
+          ? t('ctx.commonActions', { count: totalSel })
           : state.selection.modules[0] ?? state.selection.nets[0]}
       </div>
       {actions.map((item) => (
         <div key={item.id}>
           {item.separatorBefore && <div className="ctx-sep" />}
           <button className="ctx-item" onClick={() => handleAction(item)}>
-            <span>{item.label}</span>
+            <span>{t(item.labelKey)}</span>
           </button>
         </div>
       ))}

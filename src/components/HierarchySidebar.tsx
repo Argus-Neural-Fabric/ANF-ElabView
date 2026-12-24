@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Cpu, Layers } from 'lucide-react';
 import type { ModuleInstance } from '../ir/types';
+import { useI18n } from '../i18n';
 import { useAppStore } from '../state/store';
 
 export function HierarchySidebar() {
   const { state, dispatch } = useAppStore();
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [treeExpanded, setTreeExpanded] = useState<Record<string, boolean>>({
     top: true,
@@ -68,7 +70,7 @@ export function HierarchySidebar() {
                 e.stopPropagation();
                 toggleTreeRow(mod.path);
               }}
-              aria-label={isExpanded ? 'Collapse tree node' : 'Expand tree node'}
+              aria-label={isExpanded ? t('sidebar.collapseTreeNode') : t('sidebar.expandTreeNode')}
             >
               {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
             </button>
@@ -96,7 +98,7 @@ export function HierarchySidebar() {
   return (
     <aside className="sidebar-left">
       <div className="panel-header">
-        <span>Hierarchy</span>
+        <span>{t('sidebar.hierarchy')}</span>
         <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
           {state.design.topPath}
         </span>
@@ -104,7 +106,7 @@ export function HierarchySidebar() {
       <div className="search-box">
         <input
           className="search-input"
-          placeholder="Filter module, type, alias…"
+          placeholder={t('sidebar.filterPlaceholder')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />

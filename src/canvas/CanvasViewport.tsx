@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import type { LayoutResult } from '../layout/types';
 import { useAppStore } from '../state/store';
 import {
@@ -31,6 +32,7 @@ interface ActivePointerInteraction {
 
 export function CanvasViewport({ layout }: CanvasViewportProps) {
   const { state, dispatch } = useAppStore();
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -411,20 +413,26 @@ export function CanvasViewport({ layout }: CanvasViewportProps) {
       <div className="canvas-hud">
         <span>{Math.round(camera.zoom * 100)}%</span>
         <span className="hud-sep">·</span>
-        <span>{layout.nodes.length} nodes</span>
+        <span>{layout.nodes.length} {t('hud.nodes')}</span>
         <span className="hud-sep">·</span>
-        <span>{layout.wires.length} wires</span>
+        <span>{layout.wires.length} {t('hud.wires')}</span>
         <span className="hud-sep">·</span>
-        <span>{layout.terminals.length} terms</span>
+        <span>{layout.terminals.length} {t('hud.terms')}</span>
+        {layout.virtualGroups.length > 0 && (
+          <>
+            <span className="hud-sep">·</span>
+            <span>{layout.virtualGroups.length} {t('hud.groups')}</span>
+          </>
+        )}
         {state.highlight.label && (
           <>
             <span className="hud-sep">·</span>
             <button
               className="hud-highlight-pill"
               onClick={() => dispatch({ type: 'CLEAR_HIGHLIGHT' })}
-              title="Click or press Esc to clear highlight"
+              title={t('hud.highlightClearTitle')}
             >
-              Highlight: {state.highlight.label} ×
+              {t('hud.highlightPrefix', { label: state.highlight.label })}
             </button>
           </>
         )}
