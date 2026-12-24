@@ -1,4 +1,5 @@
 import type { DesignIndex, Side, SideDisplayMode } from '../ir/types';
+import type { MessageKey } from '../i18n';
 import type { ViewState } from './viewState';
 
 export interface SelectionState {
@@ -8,8 +9,8 @@ export interface SelectionState {
 
 export interface ContextMenuItem {
   id: string;
-  label: string;
-  group: 'hierarchy' | 'highlight' | 'select' | 'sides' | 'bus' | 'terminal' | 'meta' | 'source';
+  labelKey: MessageKey;
+  group: 'hierarchy' | 'highlight' | 'select' | 'sides' | 'abstraction' | 'terminal' | 'meta' | 'source';
   shortcut?: string;
   disabled?: boolean;
   danger?: boolean;
@@ -24,7 +25,8 @@ export interface ContextMenuItem {
 function getActionsForModule(
   modulePath: string,
   index: DesignIndex,
-  viewState: ViewState
+  viewState: ViewState,
+  moduleSelCount: number
 ): ContextMenuItem[] {
   const mod = index.moduleByPath.get(modulePath);
   if (!mod) return [];
@@ -35,51 +37,50 @@ function getActionsForModule(
   if (hasChildren) {
     items.push({
       id: isCollapsed ? 'expand-node' : 'collapse-node',
-      label: isCollapsed ? 'Expand Module' : 'Collapse Module',
+      labelKey: isCollapsed ? 'ctx.expandNode' : 'ctx.collapseNode',
       group: 'hierarchy',
     });
-    items.push({
-      id: 'expand-all',
-      label: 'Expand All Descendants',
-      group: 'hierarchy',
-    });
-    items.push({
-      id: 'collapse-all',
-      label: 'Collapse All Descendants',
-      group: 'hierarchy',
-    });
+    items.push({ id: 'expand-all', labelKey: 'ctx.expandAll', group: 'hierarchy' });
+    items.push({ id: 'collapse-all', labelKey: 'ctx.collapseAll', group: 'hierarchy' });
   }
 
   items.push(
-    { id: 'hl-nets-all', label: 'Highlight All Connected Nets', group: 'highlight' },
-    { id: 'hl-nets-input', label: 'Highlight Input Nets', group: 'highlight' },
-    { id: 'hl-nets-output', label: 'Highlight Output Nets', group: 'highlight' },
-    { id: 'hl-nets-param', label: 'Highlight Parameter Nets', group: 'highlight' },
-    { id: 'hl-nets-inout', label: 'Highlight Inout Nets', group: 'highlight' },
-    { id: 'sel-nets-all', label: 'Select Connected Nets', group: 'select' },
-    { id: 'side-input-compress', label: 'Compress Left (input) Pins', group: 'sides', payload: { side: 'input', mode: 'compressed' } },
-    { id: 'side-input-expand', label: 'Expand Left (input) Pins', group: 'sides', payload: { side: 'input', mode: 'expanded' } },
-    { id: 'side-input-hide', label: 'Hide Left (input) Pins', group: 'sides', payload: { side: 'input', mode: 'hidden' } },
-    { id: 'side-output-compress', label: 'Compress Right (output) Pins', group: 'sides', payload: { side: 'output', mode: 'compressed' } },
-    { id: 'side-output-expand', label: 'Expand Right (output) Pins', group: 'sides', payload: { side: 'output', mode: 'expanded' } },
-    { id: 'side-output-hide', label: 'Hide Right (output) Pins', group: 'sides', payload: { side: 'output', mode: 'hidden' } },
-    { id: 'side-param-expand', label: 'Show Top (param) Pins', group: 'sides', payload: { side: 'param', mode: 'expanded' } },
-    { id: 'side-param-hide', label: 'Hide Top (param) Pins', group: 'sides', payload: { side: 'param', mode: 'hidden' } },
-    { id: 'side-inout-compress', label: 'Compress Bottom (inout) Pins', group: 'sides', payload: { side: 'inout', mode: 'compressed' } },
-    { id: 'side-inout-expand', label: 'Expand Bottom (inout) Pins', group: 'sides', payload: { side: 'inout', mode: 'expanded' } },
-    { id: 'side-inout-hide', label: 'Hide Bottom (inout) Pins', group: 'sides', payload: { side: 'inout', mode: 'hidden' } },
-    { id: 'set-alias', label: 'Set Alias…', group: 'meta' },
-    { id: 'set-color', label: 'Set Custom Color…', group: 'meta' },
-    { id: 'clear-color', label: 'Reset Custom Color', group: 'meta' }
+    { id: 'hl-nets-all', labelKey: 'ctx.hlNetsAll', group: 'highlight' },
+    { id: 'hl-nets-input', labelKey: 'ctx.hlNetsInput', group: 'highlight' },
+    { id: 'hl-nets-output', labelKey: 'ctx.hlNetsOutput', group: 'highlight' },
+    { id: 'hl-nets-param', labelKey: 'ctx.hlNetsParam', group: 'highlight' },
+    { id: 'hl-nets-inout', labelKey: 'ctx.hlNetsInout', group: 'highlight' },
+    { id: 'sel-nets-all', labelKey: 'ctx.selNetsAll', group: 'select' },
+    { id: 'side-input-compress', labelKey: 'ctx.sideInputCompress', group: 'sides', payload: { side: 'input', mode: 'compressed' } },
+    { id: 'side-input-expand', labelKey: 'ctx.sideInputExpand', group: 'sides', payload: { side: 'input', mode: 'expanded' } },
+    { id: 'side-input-hide', labelKey: 'ctx.sideInputHide', group: 'sides', payload: { side: 'input', mode: 'hidden' } },
+    { id: 'side-output-compress', labelKey: 'ctx.sideOutputCompress', group: 'sides', payload: { side: 'output', mode: 'compressed' } },
+    { id: 'side-output-expand', labelKey: 'ctx.sideOutputExpand', group: 'sides', payload: { side: 'output', mode: 'expanded' } },
+    { id: 'side-output-hide', labelKey: 'ctx.sideOutputHide', group: 'sides', payload: { side: 'output', mode: 'hidden' } },
+    { id: 'side-param-expand', labelKey: 'ctx.sideParamExpand', group: 'sides', payload: { side: 'param', mode: 'expanded' } },
+    { id: 'side-param-hide', labelKey: 'ctx.sideParamHide', group: 'sides', payload: { side: 'param', mode: 'hidden' } },
+    { id: 'side-inout-compress', labelKey: 'ctx.sideInoutCompress', group: 'sides', payload: { side: 'inout', mode: 'compressed' } },
+    { id: 'side-inout-expand', labelKey: 'ctx.sideInoutExpand', group: 'sides', payload: { side: 'inout', mode: 'expanded' } },
+    { id: 'side-inout-hide', labelKey: 'ctx.sideInoutHide', group: 'sides', payload: { side: 'inout', mode: 'hidden' } }
+  );
+
+  if (moduleSelCount >= 2) {
+    items.push({ id: 'create-virtual-hier', labelKey: 'ctx.createVirtualHier', group: 'abstraction' });
+  }
+
+  items.push(
+    { id: 'set-alias', labelKey: 'ctx.setAlias', group: 'meta' },
+    { id: 'set-color', labelKey: 'ctx.setColor', group: 'meta' },
+    { id: 'clear-color', labelKey: 'ctx.clearColor', group: 'meta' }
   );
 
   const parentPath = index.parentByPath.get(modulePath);
   if (parentPath && viewState.columnOverrides[parentPath]?.[modulePath]) {
-    items.push({ id: 'reset-column', label: 'Reset Column Position', group: 'hierarchy' });
+    items.push({ id: 'reset-column', labelKey: 'ctx.resetColumn', group: 'hierarchy' });
   }
 
   if (mod.sourceLoc) {
-    items.push({ id: 'jump-source', label: 'Jump to Source', group: 'source' });
+    items.push({ id: 'jump-source', labelKey: 'ctx.jumpSource', group: 'source' });
   }
 
   return items;
@@ -88,7 +89,8 @@ function getActionsForModule(
 function getActionsForNet(
   netPath: string,
   index: DesignIndex,
-  viewState: ViewState
+  viewState: ViewState,
+  netSelCount: number
 ): ContextMenuItem[] {
   const net = index.allNetByPath.get(netPath);
   if (!net) return [];
@@ -96,15 +98,23 @@ function getActionsForNet(
   const items: ContextMenuItem[] = [
     {
       id: isTerm ? 'unterminalize-net' : 'terminalize-net',
-      label: isTerm ? 'Restore Physical Wire' : 'Convert to Virtual Terminal',
+      labelKey: isTerm ? 'ctx.unterminalizeNet' : 'ctx.terminalizeNet',
       group: 'terminal',
     },
-    { id: 'hl-modules-connected', label: 'Highlight Connected Modules', group: 'highlight' },
-    { id: 'sel-modules-connected', label: 'Select Connected Modules', group: 'select' },
-    { id: 'set-alias', label: 'Set Alias…', group: 'meta' },
-    { id: 'set-color', label: 'Set Custom Color…', group: 'meta' },
-    { id: 'clear-color', label: 'Reset Custom Color', group: 'meta' },
+    { id: 'hl-modules-connected', labelKey: 'ctx.hlModulesConnected', group: 'highlight' },
+    { id: 'sel-modules-connected', labelKey: 'ctx.selModulesConnected', group: 'select' },
   ];
+
+  if (netSelCount >= 2) {
+    items.push({ id: 'create-custom-bus', labelKey: 'ctx.createCustomBus', group: 'abstraction' });
+  }
+  items.push({ id: 'add-signal-set', labelKey: 'ctx.addSignalSet', group: 'abstraction' });
+
+  items.push(
+    { id: 'set-alias', labelKey: 'ctx.setAlias', group: 'meta' },
+    { id: 'set-color', labelKey: 'ctx.setColor', group: 'meta' },
+    { id: 'clear-color', labelKey: 'ctx.clearColor', group: 'meta' }
+  );
 
   return items;
 }
@@ -121,15 +131,14 @@ export function computeContextMenuActions(
   const actionLists: ContextMenuItem[][] = [];
 
   for (const modPath of selection.modules) {
-    actionLists.push(getActionsForModule(modPath, index, viewState));
+    actionLists.push(getActionsForModule(modPath, index, viewState, selection.modules.length));
   }
   for (const netPath of selection.nets) {
-    actionLists.push(getActionsForNet(netPath, index, viewState));
+    actionLists.push(getActionsForNet(netPath, index, viewState, selection.nets.length));
   }
 
   if (actionLists.length === 0) return [];
 
-  // Strict intersection by action id, preserving order of the first target
   let commonIds = new Set(actionLists[0].map((a) => a.id));
   for (let i = 1; i < actionLists.length; i++) {
     const nextSet = new Set(actionLists[i].map((a) => a.id));
@@ -138,7 +147,6 @@ export function computeContextMenuActions(
 
   const intersected = actionLists[0].filter((item) => commonIds.has(item.id));
 
-  // Add subtle group separators for readable menus
   let prevGroup: ContextMenuItem['group'] | null = null;
   return intersected.map((item) => {
     const separatorBefore = prevGroup !== null && prevGroup !== item.group;

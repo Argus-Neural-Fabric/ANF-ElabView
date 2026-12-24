@@ -10,13 +10,25 @@ import type { DesignIR, DesignIndex, Side, SideDisplayMode } from '../ir/types';
 import { buildDesignIndex } from '../ir/validate';
 import { DEMO_REGISTRY, getDemoById, reElaborateDemo } from '../demos';
 import type { ColumnOverrideEntry } from '../layout/columnSolver';
+import { useI18n } from '../i18n';
 import {
   applyConstrainedMove,
   createInitialViewState,
+  DEFAULT_CUSTOM_BUS_COLOR,
+  DEFAULT_SIGNAL_SET_COLOR,
+  DEFAULT_VIRTUAL_HIER_COLOR,
   importSnapshot,
+  isBusRef,
+  makeBusRef,
+  parseBusRef,
+  resolveCustomBusLeafNets,
+  wouldCreateBusCycle,
+  type AbstractionRule,
+  type CustomBusDef,
   type SnapshotImportResult,
   type ViewState,
 } from './viewState';
+import { mergeEffectiveAbstractions } from './ruleEngine';
 import type { SelectionState } from './contextMenuActions';
 
 export type ThemeMode = 'dark' | 'light';
@@ -53,6 +65,13 @@ export interface ContextMenuState {
   y: number;
 }
 
+export type MetaPromptKind =
+  | 'alias'
+  | 'color'
+  | 'create-hier'
+  | 'create-bus'
+  | 'add-signal-set';
+
 export interface AppState {
   activeDemoId: string | null;
   design: DesignIR;
@@ -65,30 +84,47 @@ export interface AppState {
   contextMenu: ContextMenuState;
   theme: ThemeMode;
   toast: { id: number; text: string; tone: 'info' | 'success' | 'warn' } | null;
-  /** Incrementing trigger telling CanvasViewport to fit view to bounds. */
   fitRequestId: number;
-  /** Optional world-space focus target requested by Hierarchy sidebar. */
   focusModuleRequest: { path: string; id: number } | null;
-  /** Modal prompt for setting alias or color from context menu. */
-  metaPrompt: { kind: 'alias' | 'color'; targets: SelectionState } | null;
+  metaPrompt: { kind: MetaPromptKind; targets: SelectionState } | null;
+  bridgeModalOpen: boolean;
+  inspectorTab: 'inspect' | 'abstractions';
 }
 
 type Action =
-  | { type: 'LOAD_DEMO'; demoId: string }
-  | { type: 'LOAD_DESIGN'; design: DesignIR; demoId: string | null; keepViewState?: boolean }
-  | { type: 'RE_ELABORATE'; overrides: Record<string, number | string> }
+  | { type: 'LOAD_DEMO'; demoId: string; toastText?: string }
+  | { type: 'LOAD_DESIGN'; design: DesignIR; demoId: string | null; keepViewState?: boolean; toastText?: string }
+  | { type: 'RE_ELABORATE'; overrides: Record<string, number | string>; toastText?: string }
   | { type: 'TOGGLE_COLLAPSE'; path: string }
   | { type: 'SET_COLLAPSED'; paths: string[]; collapsed: boolean }
-  | { type: 'EXPAND_ALL_CONFIRMED'; rootPath: string; index: DesignIndex }
-  | { type: 'COLLAPSE_ALL_DESCENDANTS'; rootPath: string; index: DesignIndex }
+  | { type: 'EXPAND_ALL_CONFIRMED'; rootPath: string; index: DesignIndex; toastText?: string }
+  | { type: 'COLLAPSE_ALL_DESCENDANTS'; rootPath: string; index: DesignIndex; toastText?: string }
   | { type: 'SET_SIDE_MODE'; paths: string[]; side: Side; mode: SideDisplayMode }
   | { type: 'TOGGLE_BUS'; busKey: string }
   | { type: 'TOGGLE_TERMINAL'; netPaths: string[]; force?: boolean }
-  | { type: 'SET_TERMINAL_BULK'; netPaths: string[]; enabled: boolean }
+  | { type: 'SET_TERMINAL_BULK'; netPaths: string[]; enabled: boolean; toastText?: string }
   | { type: 'TOGGLE_PARAM_WIRING' }
   | { type: 'SET_ALIAS'; modules: string[]; nets: string[]; alias: string }
   | { type: 'SET_COLOR'; modules: string[]; nets: string[]; color: string | null }
   | { type: 'SET_IDE_CONFIG'; uriTemplate: string; workspaceRoot: string }
+  // v0.2 Abstractions
+  | { type: 'CREATE_VIRTUAL_HIER'; name: string; memberPaths: string[]; color?: string; toastText?: string }
+  | { type: 'UPDATE_VIRTUAL_HIER_COLOR'; id: string; color: string }
+  | { type: 'DELETE_VIRTUAL_HIER'; id: string }
+  | { type: 'CREATE_CUSTOM_BUS'; name: string; memberIds: string[]; color?: string; toastText?: string }
+  | { type: 'TOGGLE_CUSTOM_BUS_COLLAPSED'; id: string; isRuleBus?: boolean; ruleId?: string; ruleName?: string; memberIds?: string[] }
+  | { type: 'UPDATE_CUSTOM_BUS_COLOR'; id: string; color: string }
+  | { type: 'NEST_CUSTOM_BUS'; childBusId: string; parentBusId: string }
+  | { type: 'UNNEST_CUSTOM_BUS'; childBusId: string; parentBusId: string }
+  | { type: 'DELETE_CUSTOM_BUS'; id: string }
+  | { type: 'ADD_RULE'; rule: AbstractionRule; toastText?: string }
+  | { type: 'TOGGLE_RULE'; id: string }
+  | { type: 'DELETE_RULE'; id: string }
+  | { type: 'LOAD_EXAMPLE_RULES'; rules: AbstractionRule[]; toastText?: string }
+  | { type: 'CREATE_OR_APPEND_SIGNAL_SET'; name: string; netPaths: string[]; existingId?: string; toastText?: string }
+  | { type: 'UPDATE_SIGNAL_SET_COLOR'; id: string; color: string }
+  | { type: 'DELETE_SIGNAL_SET'; id: string }
+  // Layout dragging
   | {
       type: 'MOVE_MODULES';
       containerPath: string;
@@ -110,14 +146,16 @@ type Action =
   | { type: 'SET_PERF_WARNING'; state: PerfWarningState }
   | { type: 'OPEN_CONTEXT_MENU'; x: number; y: number }
   | { type: 'CLOSE_CONTEXT_MENU' }
-  | { type: 'OPEN_META_PROMPT'; kind: 'alias' | 'color'; targets: SelectionState }
+  | { type: 'OPEN_META_PROMPT'; kind: MetaPromptKind; targets: SelectionState }
   | { type: 'CLOSE_META_PROMPT' }
+  | { type: 'SET_BRIDGE_MODAL'; open: boolean }
+  | { type: 'SET_INSPECTOR_TAB'; tab: 'inspect' | 'abstractions' }
   | { type: 'TOGGLE_THEME' }
   | { type: 'SHOW_TOAST'; text: string; tone?: 'info' | 'success' | 'warn' }
   | { type: 'CLEAR_TOAST' }
   | { type: 'REQUEST_FIT' }
   | { type: 'REQUEST_FOCUS_MODULE'; path: string }
-  | { type: 'APPLY_SNAPSHOT'; nextState: ViewState; summary: SnapshotImportResult };
+  | { type: 'APPLY_SNAPSHOT'; nextState: ViewState; summary: SnapshotImportResult; toastText: string };
 
 const emptyHighlight = (): HighlightState => ({
   modules: new Set<string>(),
@@ -143,11 +181,18 @@ function createInitialState(): AppState {
     fitRequestId: 1,
     focusModuleRequest: null,
     metaPrompt: null,
+    bridgeModalOpen: false,
+    inspectorTab: 'inspect',
   };
 }
 
 let toastSeq = 1;
 let focusSeq = 1;
+let entitySeq = 1;
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${entitySeq++}`;
+}
 
 function collectDescendants(rootPath: string, index: DesignIndex): string[] {
   const mod = index.moduleByPath.get(rootPath);
@@ -178,7 +223,7 @@ function appReducer(state: AppState, action: Action): AppState {
         sourceDrawer: { open: false, file: null, line: 1, modulePath: null },
         contextMenu: { open: false, x: 0, y: 0 },
         fitRequestId: state.fitRequestId + 1,
-        toast: { id: ++toastSeq, text: `Loaded ${design.designName}`, tone: 'info' },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'info' } : null,
       };
     }
 
@@ -193,7 +238,7 @@ function appReducer(state: AppState, action: Action): AppState {
         hover: { kind: null },
         contextMenu: { open: false, x: 0, y: 0 },
         fitRequestId: state.fitRequestId + 1,
-        toast: { id: ++toastSeq, text: `Loaded IR: ${action.design.designName}`, tone: 'success' },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
       };
     }
 
@@ -201,7 +246,6 @@ function appReducer(state: AppState, action: Action): AppState {
       if (!state.activeDemoId) return state;
       const nextDesign = reElaborateDemo(state.activeDemoId, action.overrides);
       if (!nextDesign) return state;
-      // Preserve path-anchored viewState across re-elaboration!
       const nextIndex = buildDesignIndex(nextDesign);
       const validSelectionModules = state.selection.modules.filter((p) => nextIndex.moduleByPath.has(p));
       const validSelectionNets = state.selection.nets.filter((p) => nextIndex.allNetByPath.has(p));
@@ -211,34 +255,24 @@ function appReducer(state: AppState, action: Action): AppState {
         selection: { modules: validSelectionModules, nets: validSelectionNets },
         highlight: emptyHighlight(),
         fitRequestId: state.fitRequestId + 1,
-        toast: {
-          id: ++toastSeq,
-          text: `Re-elaborated ${nextDesign.designName} (state preserved)`,
-          tone: 'success',
-        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
       };
     }
 
     case 'TOGGLE_COLLAPSE': {
-      // Strictly toggle ONLY this module's key — never touch children's keys!
       const current = Boolean(state.viewState.collapsedByPath[action.path]);
       return {
         ...state,
         viewState: {
           ...state.viewState,
-          collapsedByPath: {
-            ...state.viewState.collapsedByPath,
-            [action.path]: !current,
-          },
+          collapsedByPath: { ...state.viewState.collapsedByPath, [action.path]: !current },
         },
       };
     }
 
     case 'SET_COLLAPSED': {
       const next = { ...state.viewState.collapsedByPath };
-      for (const p of action.paths) {
-        next[p] = action.collapsed;
-      }
+      for (const p of action.paths) next[p] = action.collapsed;
       return { ...state, viewState: { ...state.viewState, collapsedByPath: next } };
     }
 
@@ -250,7 +284,7 @@ function appReducer(state: AppState, action: Action): AppState {
         ...state,
         perfWarning: { open: false, targetPath: '', descendantCount: 0 },
         viewState: { ...state.viewState, collapsedByPath: next },
-        toast: { id: ++toastSeq, text: `Expanded ${targets.length} container(s)`, tone: 'info' },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'info' } : null,
       };
     }
 
@@ -261,17 +295,14 @@ function appReducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         viewState: { ...state.viewState, collapsedByPath: next },
-        toast: { id: ++toastSeq, text: `Collapsed ${targets.length} container(s)`, tone: 'info' },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'info' } : null,
       };
     }
 
     case 'SET_SIDE_MODE': {
       const nextSideModes = { ...state.viewState.sideModes };
       for (const p of action.paths) {
-        nextSideModes[p] = {
-          ...(nextSideModes[p] ?? {}),
-          [action.side]: action.mode,
-        };
+        nextSideModes[p] = { ...(nextSideModes[p] ?? {}), [action.side]: action.mode };
       }
       return { ...state, viewState: { ...state.viewState, sideModes: nextSideModes } };
     }
@@ -302,19 +333,12 @@ function appReducer(state: AppState, action: Action): AppState {
       return {
         ...state,
         viewState: { ...state.viewState, terminalizedNets: next },
-        toast: {
-          id: ++toastSeq,
-          text: action.enabled
-            ? `Terminalized ${action.netPaths.length} clk/rst net(s)`
-            : `Restored ${action.netPaths.length} clk/rst wire(s)`,
-          tone: 'info',
-        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'info' } : null,
       };
     }
 
     case 'TOGGLE_PARAM_WIRING': {
       const nextShow = !state.viewState.showParamWiring;
-      // Clear explicit param side override when toggling global switch so all nodes respond smoothly
       const nextSideModes: typeof state.viewState.sideModes = {};
       for (const [k, v] of Object.entries(state.viewState.sideModes)) {
         const copy = { ...v };
@@ -357,6 +381,273 @@ function appReducer(state: AppState, action: Action): AppState {
       };
     }
 
+    // ---- v0.2 Abstractions ----
+    case 'CREATE_VIRTUAL_HIER': {
+      const name = action.name.trim();
+      if (!name || action.memberPaths.length === 0) return state;
+      const vh = {
+        id: makeId('vh'),
+        name,
+        memberPaths: Array.from(new Set(action.memberPaths)),
+        color: action.color ?? DEFAULT_VIRTUAL_HIER_COLOR,
+      };
+      return {
+        ...state,
+        inspectorTab: 'abstractions',
+        viewState: {
+          ...state.viewState,
+          virtualHierarchies: [...state.viewState.virtualHierarchies, vh],
+        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+      };
+    }
+
+    case 'UPDATE_VIRTUAL_HIER_COLOR': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          virtualHierarchies: state.viewState.virtualHierarchies.map((vh) =>
+            vh.id === action.id ? { ...vh, color: action.color } : vh
+          ),
+        },
+      };
+    }
+
+    case 'DELETE_VIRTUAL_HIER': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          virtualHierarchies: state.viewState.virtualHierarchies.filter((vh) => vh.id !== action.id),
+        },
+      };
+    }
+
+    case 'CREATE_CUSTOM_BUS': {
+      const name = action.name.trim();
+      if (!name || action.memberIds.length === 0) return state;
+      const bus: CustomBusDef = {
+        id: makeId('bus'),
+        name,
+        memberIds: Array.from(new Set(action.memberIds)),
+        color: action.color ?? DEFAULT_CUSTOM_BUS_COLOR,
+        collapsed: true,
+      };
+      return {
+        ...state,
+        inspectorTab: 'abstractions',
+        viewState: {
+          ...state.viewState,
+          customBuses: [...state.viewState.customBuses, bus],
+        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+      };
+    }
+
+    case 'TOGGLE_CUSTOM_BUS_COLLAPSED': {
+      const existing = state.viewState.customBuses.find((b) => b.id === action.id);
+      if (existing) {
+        return {
+          ...state,
+          viewState: {
+            ...state.viewState,
+            customBuses: state.viewState.customBuses.map((b) =>
+              b.id === action.id ? { ...b, collapsed: !b.collapsed } : b
+            ),
+          },
+        };
+      }
+      // Persist collapsed override for a rule-derived bus
+      if (action.isRuleBus && action.ruleId) {
+        const stub: CustomBusDef = {
+          id: action.id,
+          name: action.ruleName ?? action.id,
+          memberIds: action.memberIds ?? [],
+          collapsed: false,
+          fromRuleId: action.ruleId,
+        };
+        return {
+          ...state,
+          viewState: {
+            ...state.viewState,
+            customBuses: [...state.viewState.customBuses, stub],
+          },
+        };
+      }
+      return state;
+    }
+
+    case 'UPDATE_CUSTOM_BUS_COLOR': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          customBuses: state.viewState.customBuses.map((b) =>
+            b.id === action.id ? { ...b, color: action.color } : b
+          ),
+        },
+      };
+    }
+
+    case 'NEST_CUSTOM_BUS': {
+      if (wouldCreateBusCycle(action.parentBusId, action.childBusId, state.viewState.customBuses)) {
+        return state;
+      }
+      const ref = makeBusRef(action.childBusId);
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          customBuses: state.viewState.customBuses.map((b) => {
+            if (b.id !== action.parentBusId) return b;
+            if (b.memberIds.includes(ref)) return b;
+            return { ...b, memberIds: [...b.memberIds, ref] };
+          }),
+        },
+      };
+    }
+
+    case 'UNNEST_CUSTOM_BUS': {
+      const ref = makeBusRef(action.childBusId);
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          customBuses: state.viewState.customBuses.map((b) =>
+            b.id === action.parentBusId
+              ? { ...b, memberIds: b.memberIds.filter((m) => m !== ref) }
+              : b
+          ),
+        },
+      };
+    }
+
+    case 'DELETE_CUSTOM_BUS': {
+      const ref = makeBusRef(action.id);
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          customBuses: state.viewState.customBuses
+            .filter((b) => b.id !== action.id)
+            .map((b) => ({
+              ...b,
+              memberIds: b.memberIds.filter((m) => !(isBusRef(m) && parseBusRef(m) === action.id) && m !== ref),
+            })),
+        },
+      };
+    }
+
+    case 'ADD_RULE': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          rules: [...state.viewState.rules, action.rule],
+        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+      };
+    }
+
+    case 'TOGGLE_RULE': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          rules: state.viewState.rules.map((r) =>
+            r.id === action.id ? { ...r, enabled: !r.enabled } : r
+          ),
+        },
+      };
+    }
+
+    case 'DELETE_RULE': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          rules: state.viewState.rules.filter((r) => r.id !== action.id),
+          customBuses: state.viewState.customBuses.filter((b) => b.fromRuleId !== action.id),
+        },
+      };
+    }
+
+    case 'LOAD_EXAMPLE_RULES': {
+      const existingNames = new Set(state.viewState.rules.map((r) => r.targetName));
+      const toAdd = action.rules.filter((r) => !existingNames.has(r.targetName));
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          rules: [...state.viewState.rules, ...toAdd],
+        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+      };
+    }
+
+    case 'CREATE_OR_APPEND_SIGNAL_SET': {
+      const existing = action.existingId
+        ? state.viewState.signalSets.find((s) => s.id === action.existingId)
+        : undefined;
+      if (existing) {
+        const merged = Array.from(new Set([...existing.netPaths, ...action.netPaths]));
+        return {
+          ...state,
+          inspectorTab: 'abstractions',
+          viewState: {
+            ...state.viewState,
+            signalSets: state.viewState.signalSets.map((s) =>
+              s.id === existing.id ? { ...s, netPaths: merged } : s
+            ),
+          },
+          toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+        };
+      }
+      const name = action.name.trim();
+      if (!name || action.netPaths.length === 0) return state;
+      return {
+        ...state,
+        inspectorTab: 'abstractions',
+        viewState: {
+          ...state.viewState,
+          signalSets: [
+            ...state.viewState.signalSets,
+            {
+              id: makeId('ss'),
+              name,
+              netPaths: Array.from(new Set(action.netPaths)),
+              color: DEFAULT_SIGNAL_SET_COLOR,
+            },
+          ],
+        },
+        toast: action.toastText ? { id: ++toastSeq, text: action.toastText, tone: 'success' } : null,
+      };
+    }
+
+    case 'UPDATE_SIGNAL_SET_COLOR': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          signalSets: state.viewState.signalSets.map((s) =>
+            s.id === action.id ? { ...s, color: action.color } : s
+          ),
+        },
+      };
+    }
+
+    case 'DELETE_SIGNAL_SET': {
+      return {
+        ...state,
+        viewState: {
+          ...state.viewState,
+          signalSets: state.viewState.signalSets.filter((s) => s.id !== action.id),
+        },
+      };
+    }
+
+    // ---- Dragging & Selection ----
     case 'MOVE_MODULES': {
       const nextOverrides = applyConstrainedMove(
         state.viewState.columnOverrides,
@@ -366,10 +657,7 @@ function appReducer(state: AppState, action: Action): AppState {
         action.targetOrder,
         action.currentColumns
       );
-      return {
-        ...state,
-        viewState: { ...state.viewState, columnOverrides: nextOverrides },
-      };
+      return { ...state, viewState: { ...state.viewState, columnOverrides: nextOverrides } };
     }
 
     case 'RESET_COLUMN': {
@@ -380,16 +668,11 @@ function appReducer(state: AppState, action: Action): AppState {
       const nextOverrides = { ...state.viewState.columnOverrides };
       if (Object.keys(copy).length === 0) delete nextOverrides[action.containerPath];
       else nextOverrides[action.containerPath] = copy;
-      return {
-        ...state,
-        viewState: { ...state.viewState, columnOverrides: nextOverrides },
-      };
+      return { ...state, viewState: { ...state.viewState, columnOverrides: nextOverrides } };
     }
 
     case 'SELECT_MODULE': {
-      if (!action.additive) {
-        return { ...state, selection: { modules: [action.path], nets: [] } };
-      }
+      if (!action.additive) return { ...state, selection: { modules: [action.path], nets: [] } };
       const exists = state.selection.modules.includes(action.path);
       return {
         ...state,
@@ -403,9 +686,7 @@ function appReducer(state: AppState, action: Action): AppState {
     }
 
     case 'SELECT_NET': {
-      if (!action.additive) {
-        return { ...state, selection: { modules: [], nets: [action.path] } };
-      }
+      if (!action.additive) return { ...state, selection: { modules: [], nets: [action.path] } };
       const exists = state.selection.nets.includes(action.path);
       return {
         ...state,
@@ -464,6 +745,12 @@ function appReducer(state: AppState, action: Action): AppState {
     case 'CLOSE_META_PROMPT':
       return { ...state, metaPrompt: null };
 
+    case 'SET_BRIDGE_MODAL':
+      return { ...state, bridgeModalOpen: action.open };
+
+    case 'SET_INSPECTOR_TAB':
+      return { ...state, inspectorTab: action.tab };
+
     case 'TOGGLE_THEME':
       return { ...state, theme: state.theme === 'dark' ? 'light' : 'dark' };
 
@@ -479,18 +766,16 @@ function appReducer(state: AppState, action: Action): AppState {
     case 'REQUEST_FOCUS_MODULE':
       return { ...state, focusModuleRequest: { path: action.path, id: ++focusSeq } };
 
-    case 'APPLY_SNAPSHOT': {
-      const skippedCount = action.summary.skippedPaths.length;
-      const msg =
-        skippedCount > 0
-          ? `Snapshot restored (${action.summary.matchedCount} matched, ${skippedCount} stale path(s) skipped)`
-          : `Snapshot restored (${action.summary.matchedCount} entries matched)`;
+    case 'APPLY_SNAPSHOT':
       return {
         ...state,
         viewState: action.nextState,
-        toast: { id: ++toastSeq, text: msg, tone: skippedCount > 0 ? 'warn' : 'success' },
+        toast: {
+          id: ++toastSeq,
+          text: action.toastText,
+          tone: action.summary.skippedPaths.length > 0 ? 'warn' : 'success',
+        },
       };
-    }
 
     default:
       return state;
@@ -500,12 +785,15 @@ function appReducer(state: AppState, action: Action): AppState {
 interface StoreContextValue {
   state: AppState;
   designIndex: DesignIndex;
+  effectiveAbstractions: ReturnType<typeof mergeEffectiveAbstractions>;
   dispatch: React.Dispatch<Action>;
   importSnapshotObject: (raw: unknown) => void;
   highlightConnectedNets: (modulePaths: string[], filterSide: Side | 'all') => void;
   selectConnectedNets: (modulePaths: string[]) => void;
   highlightConnectedModules: (netPaths: string[]) => void;
   selectConnectedModules: (netPaths: string[]) => void;
+  highlightSignalSet: (netPaths: string[], name: string) => void;
+  highlightCustomBus: (busId: string) => void;
   requestExpandAll: (rootPath: string) => void;
   jumpToSourceForModule: (modulePath: string) => void;
 }
@@ -513,20 +801,32 @@ interface StoreContextValue {
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function AppStoreProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const [state, dispatch] = useReducer(appReducer, undefined, createInitialState);
 
   const designIndex = useMemo(() => buildDesignIndex(state.design), [state.design]);
+  const effectiveAbstractions = useMemo(
+    () => mergeEffectiveAbstractions(state.viewState, designIndex),
+    [state.viewState, designIndex]
+  );
 
   const importSnapshotObject = useCallback(
     (raw: unknown) => {
       const res = importSnapshot(raw, designIndex, state.viewState);
       if (!res.ok) {
-        dispatch({ type: 'SHOW_TOAST', text: `Snapshot failed: ${res.error}`, tone: 'warn' });
+        dispatch({ type: 'SHOW_TOAST', text: t('toast.snapFailed', { error: res.error }), tone: 'warn' });
         return;
       }
-      dispatch({ type: 'APPLY_SNAPSHOT', nextState: res.result.nextState, summary: res.result });
+      const toastText =
+        res.result.skippedPaths.length > 0
+          ? t('toast.snapRestoredPartial', {
+              matched: res.result.matchedCount,
+              skipped: res.result.skippedPaths.length,
+            })
+          : t('toast.snapRestored', { matched: res.result.matchedCount });
+      dispatch({ type: 'APPLY_SNAPSHOT', nextState: res.result.nextState, summary: res.result, toastText });
     },
-    [designIndex, state.viewState]
+    [designIndex, state.viewState, t]
   );
 
   const highlightConnectedNets = useCallback(
@@ -550,10 +850,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           if (matchingEp) matchedNets.add(net.path);
         }
       }
-      const label = filterSide === 'all' ? 'Connected nets' : `${filterSide} nets`;
+      const label =
+        filterSide === 'all'
+          ? t('highlight.connectedNets')
+          : t('highlight.sideNets', { side: filterSide });
       dispatch({ type: 'SET_HIGHLIGHT', modules: targetMods, nets: matchedNets, label });
     },
-    [designIndex]
+    [designIndex, t]
   );
 
   const selectConnectedNets = useCallback(
@@ -577,9 +880,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         if (!net) continue;
         for (const ep of net.endpoints) modSet.add(ep.modulePath);
       }
-      dispatch({ type: 'SET_HIGHLIGHT', modules: modSet, nets: netPaths, label: 'Connected modules' });
+      dispatch({
+        type: 'SET_HIGHLIGHT',
+        modules: modSet,
+        nets: netPaths,
+        label: t('highlight.connectedModules'),
+      });
     },
-    [designIndex]
+    [designIndex, t]
   );
 
   const selectConnectedModules = useCallback(
@@ -595,6 +903,40 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     [designIndex]
   );
 
+  const highlightSignalSet = useCallback(
+    (netPaths: string[], name: string) => {
+      const modSet = new Set<string>();
+      for (const np of netPaths) {
+        const net = designIndex.allNetByPath.get(np);
+        if (!net) continue;
+        for (const ep of net.endpoints) modSet.add(ep.modulePath);
+      }
+      dispatch({
+        type: 'SET_HIGHLIGHT',
+        modules: modSet,
+        nets: netPaths,
+        label: t('highlight.signalSet', { name }),
+      });
+    },
+    [designIndex, t]
+  );
+
+  const highlightCustomBus = useCallback(
+    (busId: string) => {
+      const bus = effectiveAbstractions.customBuses.find((b) => b.id === busId);
+      if (!bus) return;
+      const leaves = resolveCustomBusLeafNets(busId, effectiveAbstractions.customBuses);
+      const modSet = new Set<string>();
+      for (const np of leaves) {
+        const net = designIndex.allNetByPath.get(np);
+        if (!net) continue;
+        for (const ep of net.endpoints) modSet.add(ep.modulePath);
+      }
+      dispatch({ type: 'SET_HIGHLIGHT', modules: modSet, nets: leaves, label: bus.name });
+    },
+    [designIndex, effectiveAbstractions.customBuses]
+  );
+
   const requestExpandAll = useCallback(
     (rootPath: string) => {
       const desc = designIndex.descendantCountByPath.get(rootPath) ?? 0;
@@ -605,16 +947,25 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
-      dispatch({ type: 'EXPAND_ALL_CONFIRMED', rootPath, index: designIndex });
+      dispatch({
+        type: 'EXPAND_ALL_CONFIRMED',
+        rootPath,
+        index: designIndex,
+        toastText: t('toast.expandedContainers', { count: desc || 1 }),
+      });
     },
-    [designIndex]
+    [designIndex, t]
   );
 
   const jumpToSourceForModule = useCallback(
     (modulePath: string) => {
       const mod = designIndex.moduleByPath.get(modulePath);
       if (!mod?.sourceLoc) {
-        dispatch({ type: 'SHOW_TOAST', text: `No source location for ${modulePath}`, tone: 'warn' });
+        dispatch({
+          type: 'SHOW_TOAST',
+          text: t('toast.noSourceLoc', { path: modulePath }),
+          tone: 'warn',
+        });
         return;
       }
       dispatch({
@@ -624,18 +975,21 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         modulePath,
       });
     },
-    [designIndex]
+    [designIndex, t]
   );
 
   const value: StoreContextValue = {
     state,
     designIndex,
+    effectiveAbstractions,
     dispatch,
     importSnapshotObject,
     highlightConnectedNets,
     selectConnectedNets,
     highlightConnectedModules,
     selectConnectedModules,
+    highlightSignalSet,
+    highlightCustomBus,
     requestExpandAll,
     jumpToSourceForModule,
   };

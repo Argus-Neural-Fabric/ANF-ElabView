@@ -1,6 +1,46 @@
 import type { DesignIndex, Side, SideDisplayMode } from '../ir/types';
 import type { ColumnOverrideEntry } from '../layout/columnSolver';
 
+export interface VirtualHierarchyDef {
+  id: string;
+  name: string;
+  memberPaths: string[];
+  color?: string;
+  fromRuleId?: string;
+}
+
+export interface CustomBusDef {
+  id: string;
+  name: string;
+  /** Leaf `netPath` entries OR nested bus references formatted as `"bus:<childBusId>"`. */
+  memberIds: string[];
+  color?: string;
+  collapsed: boolean;
+  fromRuleId?: string;
+}
+
+export interface AbstractionRule {
+  id: string;
+  kind: 'bus' | 'hierarchy';
+  targetName: string;
+  expression: string;
+  enabled: boolean;
+  color?: string;
+}
+
+export interface SignalSetDef {
+  id: string;
+  name: string;
+  netPaths: string[];
+  color?: string;
+}
+
+export const BUS_REF_PREFIX = 'bus:';
+
+export const DEFAULT_VIRTUAL_HIER_COLOR = '#a78bfa';
+export const DEFAULT_CUSTOM_BUS_COLOR = '#22d3ee';
+export const DEFAULT_SIGNAL_SET_COLOR = '#f472b6';
+
 export interface ViewState {
   /** Independent collapse state per module hierarchical path. Collapsing parent NEVER modifies children. */
   collapsedByPath: Record<string, boolean>;
@@ -22,6 +62,14 @@ export interface ViewState {
   ideUriTemplate: string;
   /** Local workspace root path substituted into `{root}` in the IDE URI template. */
   workspaceRootPath: string;
+  /** v0.2: User-defined custom virtual hierarchies (path-anchored). */
+  virtualHierarchies: VirtualHierarchyDef[];
+  /** v0.2: User-defined nested custom buses (path-anchored). */
+  customBuses: CustomBusDef[];
+  /** v0.2: Declarative rules producing virtual hierarchies or buses dynamically. */
+  rules: AbstractionRule[];
+  /** v0.2: Signal sets for global cross-hierarchy highlighting of wires & terminals. */
+  signalSets: SignalSetDef[];
 }
 
 export interface SnapshotV1 {
@@ -50,6 +98,76 @@ export const CUSTOM_COLOR_PALETTE = [
   '#facc15', // yellow
 ];
 
+export function makeBusRef(busId: string): string {
+  return `${BUS_REF_PREFIX}${busId}`;
+}
+
+export function isBusRef(memberId: string): boolean {
+  return memberId.startsWith(BUS_REF_PREFIX);
+}
+
+export function parseBusRef(memberId: string): string {
+  return memberId.slice(BUS_REF_PREFIX.length);
+}
+
+/**
+ * Recursively resolves all leaf `netPath` entries belonging to a CustomBusDef,
+ * safely guarding against accidental Bus-in-Bus reference cycles.
+ */
+export function resolveCustomBusLeafNets(
+  busId: string,
+  allBuses: CustomBusDef[],
+  visited: Set<string> = new Set()
+): string[] {
+  if (visited.has(busId)) return [];
+  visited.add(busId);
+  const bus = allBuses.find((b) => b.id === busId);
+  if (!bus) return [];
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const member of bus.memberIds) {
+    if (isBusRef(member)) {
+      const nestedId = parseBusRef(member);
+      for (const leaf of resolveCustomBusLeafNets(nestedId, allBuses, visited)) {
+        if (!seen.has(leaf)) {
+          seen.add(leaf);
+          out.push(leaf);
+        }
+      }
+    } else if (!seen.has(member)) {
+      seen.add(member);
+      out.push(member);
+    }
+  }
+  return out;
+}
+
+/**
+ * Checks whether nesting `childBusId` inside `parentBusId` would introduce a cycle.
+ */
+export function wouldCreateBusCycle(
+  parentBusId: string,
+  childBusId: string,
+  allBuses: CustomBusDef[]
+): boolean {
+  if (parentBusId === childBusId) return true;
+  const visited = new Set<string>();
+  const stack = [childBusId];
+  while (stack.length > 0) {
+    const curr = stack.pop()!;
+    if (curr === parentBusId) return true;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    const bus = allBuses.find((b) => b.id === curr);
+    if (!bus) continue;
+    for (const m of bus.memberIds) {
+      if (isBusRef(m)) stack.push(parseBusRef(m));
+    }
+  }
+  return false;
+}
+
 export function createInitialViewState(defaultTerminalizedNets: string[] = []): ViewState {
   const terminalizedNets: Record<string, true> = {};
   for (const netPath of defaultTerminalizedNets) {
@@ -66,6 +184,10 @@ export function createInitialViewState(defaultTerminalizedNets: string[] = []): 
     showParamWiring: false,
     ideUriTemplate: 'vscode://file/{root}/{file}:{line}:{col}',
     workspaceRootPath: '',
+    virtualHierarchies: [],
+    customBuses: [],
+    rules: [],
+    signalSets: [],
   };
 }
 
@@ -86,8 +208,7 @@ export function exportSnapshot(
 
 /**
  * Restores a path-anchored ViewState snapshot against the current DesignIndex.
- * Paths that no longer exist after RTL edits or parameter re-elaboration are cleanly
- * skipped and reported rather than failing the import.
+ * Backward-compatible with v0.1 snapshots (missing v0.2 arrays default to `[]`).
  */
 export function importSnapshot(
   raw: unknown,
@@ -212,6 +333,113 @@ export function importSnapshot(
     }
   }
 
+  // v0.2 Virtual Hierarchies (prune stale module paths)
+  const virtualHierarchies: VirtualHierarchyDef[] = [];
+  if (Array.isArray(s.virtualHierarchies)) {
+    for (const vh of s.virtualHierarchies) {
+      if (!vh || typeof vh.id !== 'string' || typeof vh.name !== 'string' || !Array.isArray(vh.memberPaths)) {
+        continue;
+      }
+      const validMembers: string[] = [];
+      for (const mp of vh.memberPaths) {
+        if (designIndex.moduleByPath.has(mp)) {
+          validMembers.push(mp);
+          matchedCount++;
+        } else {
+          skippedPaths.push(`vhMember:${mp}`);
+        }
+      }
+      if (validMembers.length > 0) {
+        virtualHierarchies.push({
+          id: vh.id,
+          name: vh.name,
+          memberPaths: validMembers,
+          color: vh.color,
+        });
+      }
+    }
+  }
+
+  // v0.2 Custom Nested Buses (prune stale net paths while retaining valid nested bus refs)
+  const customBuses: CustomBusDef[] = [];
+  if (Array.isArray(s.customBuses)) {
+    const validBusIds = new Set(
+      s.customBuses.filter((b) => b && typeof b.id === 'string').map((b) => b.id)
+    );
+    for (const bus of s.customBuses) {
+      if (!bus || typeof bus.id !== 'string' || typeof bus.name !== 'string' || !Array.isArray(bus.memberIds)) {
+        continue;
+      }
+      const validMembers: string[] = [];
+      for (const m of bus.memberIds) {
+        if (typeof m !== 'string') continue;
+        if (isBusRef(m)) {
+          const cid = parseBusRef(m);
+          if (validBusIds.has(cid)) {
+            validMembers.push(m);
+            matchedCount++;
+          } else {
+            skippedPaths.push(`busMemberRef:${cid}`);
+          }
+        } else if (designIndex.allNetByPath.has(m)) {
+          validMembers.push(m);
+          matchedCount++;
+        } else {
+          skippedPaths.push(`busMember:${m}`);
+        }
+      }
+      if (validMembers.length > 0) {
+        customBuses.push({
+          id: bus.id,
+          name: bus.name,
+          memberIds: validMembers,
+          color: bus.color,
+          collapsed: Boolean(bus.collapsed),
+        });
+      }
+    }
+  }
+
+  // v0.2 Declarative Rules
+  const rules: AbstractionRule[] = Array.isArray(s.rules)
+    ? s.rules.filter(
+        (r): r is AbstractionRule =>
+          Boolean(r) &&
+          typeof r.id === 'string' &&
+          (r.kind === 'bus' || r.kind === 'hierarchy') &&
+          typeof r.targetName === 'string' &&
+          typeof r.expression === 'string'
+      )
+    : [];
+  matchedCount += rules.length;
+
+  // v0.2 Signal Sets
+  const signalSets: SignalSetDef[] = [];
+  if (Array.isArray(s.signalSets)) {
+    for (const ss of s.signalSets) {
+      if (!ss || typeof ss.id !== 'string' || typeof ss.name !== 'string' || !Array.isArray(ss.netPaths)) {
+        continue;
+      }
+      const validNets: string[] = [];
+      for (const np of ss.netPaths) {
+        if (designIndex.allNetByPath.has(np)) {
+          validNets.push(np);
+          matchedCount++;
+        } else {
+          skippedPaths.push(`signalSetNet:${np}`);
+        }
+      }
+      if (validNets.length > 0) {
+        signalSets.push({
+          id: ss.id,
+          name: ss.name,
+          netPaths: validNets,
+          color: ss.color,
+        });
+      }
+    }
+  }
+
   const nextState: ViewState = {
     collapsedByPath,
     columnOverrides,
@@ -227,6 +455,10 @@ export function importSnapshot(
         : baseState.ideUriTemplate,
     workspaceRootPath:
       typeof s.workspaceRootPath === 'string' ? s.workspaceRootPath : baseState.workspaceRootPath,
+    virtualHierarchies,
+    customBuses,
+    rules,
+    signalSets,
   };
 
   return {
@@ -252,14 +484,12 @@ export function applyConstrainedMove(
     ...(prevOverrides[containerPath] ?? {}),
   };
 
-  // Seed all current siblings with their current (col, order) so order stays deterministic
   for (const col of currentColumns) {
     col.orderedModulePaths.forEach((p, idx) => {
       nextContainer[p] = { col: col.colIndex, order: idx };
     });
   }
 
-  // Extract ordered moving items
   const orderedMoving: string[] = [];
   for (const col of currentColumns) {
     for (const p of col.orderedModulePaths) {
@@ -268,15 +498,12 @@ export function applyConstrainedMove(
   }
   if (orderedMoving.length === 0) return prevOverrides;
 
-  // Build updated target column list
-  const existingTarget = currentColumns
-    .find((c) => c.colIndex === targetCol)
-    ?.orderedModulePaths.filter((p) => !movingSet.has(p)) ?? [];
+  const existingTarget =
+    currentColumns
+      .find((c) => c.colIndex === targetCol)
+      ?.orderedModulePaths.filter((p) => !movingSet.has(p)) ?? [];
 
-  const insertIdx = Math.max(
-    0,
-    Math.min(existingTarget.length, Math.round(targetOrder + 0.5))
-  );
+  const insertIdx = Math.max(0, Math.min(existingTarget.length, Math.round(targetOrder + 0.5)));
   const merged = [
     ...existingTarget.slice(0, insertIdx),
     ...orderedMoving,
@@ -287,7 +514,6 @@ export function applyConstrainedMove(
     nextContainer[p] = { col: targetCol, order: idx };
   });
 
-  // Compact remaining columns' order indices
   for (const col of currentColumns) {
     if (col.colIndex === targetCol) continue;
     const remaining = col.orderedModulePaths.filter((p) => !movingSet.has(p));

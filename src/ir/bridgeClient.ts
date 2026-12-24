@@ -20,6 +20,8 @@ export interface BridgeHealth {
 export interface ElaborateRequest {
   topModule: string;
   filelistPath?: string;
+  files?: string[];
+  svCode?: string;
   defines?: Record<string, string>;
   parameterOverrides: Record<string, number | string>;
 }
