@@ -144,7 +144,6 @@ export function MenuBar() {
   return (
     <nav ref={barRef} className="menubar" role="menubar">
       <div className="menubar-brand">
-        <span className="brand-square">EV</span>
         <span className="brand-title">ANF-ElabView</span>
       </div>
 
@@ -425,22 +424,21 @@ export function MenuBar() {
                       </button>
                       <button
                         className="menu-item"
-                        onClick={() =>
-                          closeAnd(() => {
-                            if (state.theme !== 'dark') dispatch({ type: 'TOGGLE_THEME' });
-                          })
-                        }
+                        onClick={() => closeAnd(() => dispatch({ type: 'SET_THEME', theme: 'dark' }))}
                       >
                         <span className="menu-check">{state.theme === 'dark' && <Check size={12} />}</span>
                         <span className="menu-text">{t('menu.view.themeDark')}</span>
                       </button>
                       <button
                         className="menu-item"
-                        onClick={() =>
-                          closeAnd(() => {
-                            if (state.theme !== 'light') dispatch({ type: 'TOGGLE_THEME' });
-                          })
-                        }
+                        onClick={() => closeAnd(() => dispatch({ type: 'SET_THEME', theme: 'vscode' }))}
+                      >
+                        <span className="menu-check">{state.theme === 'vscode' && <Check size={12} />}</span>
+                        <span className="menu-text">{t('menu.view.themeVscode')}</span>
+                      </button>
+                      <button
+                        className="menu-item"
+                        onClick={() => closeAnd(() => dispatch({ type: 'SET_THEME', theme: 'light' }))}
                       >
                         <span className="menu-check">{state.theme === 'light' && <Check size={12} />}</span>
                         <span className="menu-text">{t('menu.view.themeLight')}</span>

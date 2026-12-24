@@ -31,7 +31,7 @@ import {
 import { mergeEffectiveAbstractions } from './ruleEngine';
 import type { SelectionState } from './contextMenuActions';
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'vscode' | 'light';
 
 export interface HighlightState {
   modules: Set<string>;
@@ -221,6 +221,7 @@ type Action =
   | { type: 'SET_PANEL_LAYOUT'; patch: Partial<PanelLayoutState> }
   | { type: 'TOGGLE_FOCUS_MODE' }
   | { type: 'REQUEST_ZOOM'; kind: 'in' | 'out' | 'reset' }
+  | { type: 'SET_THEME'; theme: ThemeMode }
   | { type: 'TOGGLE_THEME' }
   | { type: 'SHOW_TOAST'; text: string; tone?: 'info' | 'success' | 'warn' }
   | { type: 'CLEAR_TOAST' }
@@ -305,11 +306,30 @@ function appReducer(state: AppState, action: Action): AppState {
     }
 
     case 'LOAD_DESIGN': {
+      let nextViewState = state.viewState;
+      if (!action.keepViewState) {
+        const idx = buildDesignIndex(action.design);
+        const clkRst = action.design.nets.filter((n) => n.isClockOrReset).map((n) => n.path);
+        const collapsedByPath: Record<string, boolean> = {};
+        if (action.demoId === null && idx.allModulePaths.length > 30) {
+          for (const mp of idx.allModulePaths) {
+            const mod = idx.moduleByPath.get(mp);
+            const depth = idx.depthByPath.get(mp) ?? 0;
+            if (mod && mod.children.length > 0 && depth >= 1) {
+              collapsedByPath[mp] = true;
+            }
+          }
+        }
+        nextViewState = {
+          ...createInitialViewState(clkRst),
+          collapsedByPath,
+        };
+      }
       return {
         ...state,
         activeDemoId: action.demoId,
         design: action.design,
-        viewState: action.keepViewState ? state.viewState : createInitialViewState([]),
+        viewState: nextViewState,
         selection: { modules: [], nets: [] },
         highlight: emptyHighlight(),
         hover: { kind: null },
@@ -899,8 +919,14 @@ function appReducer(state: AppState, action: Action): AppState {
     case 'REQUEST_ZOOM':
       return { ...state, zoomCommand: { kind: action.kind, id: ++zoomSeq } };
 
-    case 'TOGGLE_THEME':
-      return { ...state, theme: state.theme === 'dark' ? 'light' : 'dark' };
+    case 'SET_THEME':
+      return { ...state, theme: action.theme };
+
+    case 'TOGGLE_THEME': {
+      const next: ThemeMode =
+        state.theme === 'dark' ? 'vscode' : state.theme === 'vscode' ? 'light' : 'dark';
+      return { ...state, theme: next };
+    }
 
     case 'SHOW_TOAST':
       return { ...state, toast: { id: ++toastSeq, text: action.text, tone: action.tone ?? 'info' } };

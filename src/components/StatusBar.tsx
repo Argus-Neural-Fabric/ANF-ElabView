@@ -1,4 +1,4 @@
-import { Globe, Moon, Sun } from 'lucide-react';
+import { Contrast, Globe, Moon, Sun } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { LayoutResult } from '../layout/types';
 import { useAppStore } from '../state/store';
@@ -95,7 +95,13 @@ export function StatusBar({ layout, zoom }: StatusBarProps) {
           title={t('toolbar.themeTitle')}
           aria-label={t('toolbar.themeTitle')}
         >
-          {state.theme === 'dark' ? <Sun size={11} /> : <Moon size={11} />}
+          {state.theme === 'dark' ? (
+            <Moon size={11} />
+          ) : state.theme === 'vscode' ? (
+            <Contrast size={11} />
+          ) : (
+            <Sun size={11} />
+          )}
         </button>
       </div>
     </footer>

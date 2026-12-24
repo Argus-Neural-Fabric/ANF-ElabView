@@ -26,6 +26,29 @@
   --code-hl: #1c2f42;
 }
 
+/* Modern EDA / Swiss Drafting Grid — VS Code Neutral Gray */
+.app-root[data-theme='vscode'] {
+  --bg-app: #1e1e1e;
+  --bg-panel: #252526;
+  --bg-panel-elevated: #2d2d30;
+  --bg-hover: #37373d;
+  --bg-active: #094771;
+  --border: #3e3e42;
+  --border-strong: #55555a;
+  --text-primary: #d4d4d4;
+  --text-secondary: #cccccc;
+  --text-muted: #969696;
+  --accent: #3794ff;
+  --accent-soft: #1d3650;
+  --accent-contrast: #ffffff;
+  --success: #4ec9b0;
+  --warn: #cca700;
+  --danger: #f14c4c;
+  --code-kw: #569cd6;
+  --code-comment: #6a9955;
+  --code-hl: #264f78;
+}
+
 /* Modern EDA / Swiss Drafting Grid — Technical Paper Light */
 .app-root[data-theme='light'] {
   --bg-app: #f2f3f5;
@@ -93,25 +116,10 @@ body,
 .menubar-brand {
   display: flex;
   align-items: center;
-  gap: 6px;
   padding-right: 10px;
   margin-right: 4px;
   border-right: 1px solid var(--border);
   height: 16px;
-}
-
-.brand-square {
-  width: 16px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-weight: 700;
-  font-size: 8.5px;
-  border-radius: 2px;
 }
 
 .brand-title {

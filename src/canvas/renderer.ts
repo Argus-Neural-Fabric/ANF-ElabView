@@ -110,6 +110,46 @@ const DARK_PALETTE: Palette = {
   marqueeStroke: '#4da6e8',
 };
 
+// VS Code Neutral Gray (classic editor dark-gray palette — zero neon/glow)
+const VSCODE_PALETTE: Palette = {
+  bg: '#1e1e1e',
+  dotGrid: 'rgba(150, 150, 150, 0.14)',
+  containerFills: ['#252526', '#2a2a2d', '#2f2f33'],
+  containerBorder: '#3e3e42',
+  leafFill: '#2d2d30',
+  leafBorder: '#4e4e52',
+  titleText: '#d4d4d4',
+  subText: '#969696',
+  pinLabel: '#cccccc',
+  pinInput: '#3794ff',
+  pinOutput: '#4ec9b0',
+  pinParam: '#cca700',
+  pinInout: '#c586c0',
+  pinBus: '#4fc1ff',
+  wireDefault: '#6e7681',
+  wireBus: '#3794ff',
+  wireFeedback: '#d7ba7d',
+  wireParam: '#c586c0',
+  wireClk: '#4ec9b0',
+  selectionStroke: '#3794ff',
+  highlightStroke: '#cca700',
+  terminalBg: '#1d3650',
+  terminalBorder: '#3794ff',
+  terminalText: '#d4d4d4',
+  terminalClkBg: '#1e3531',
+  terminalClkBorder: '#4ec9b0',
+  pillBg: '#323233',
+  pillText: '#cccccc',
+  pillOverrideBg: '#3b3216',
+  pillOverrideText: '#dcdcaa',
+  collapseBtnBg: '#323233',
+  collapseBtnHover: '#3e3e42',
+  guideFill: 'rgba(55, 148, 255, 0.08)',
+  guideStroke: '#3794ff',
+  marqueeFill: 'rgba(55, 148, 255, 0.10)',
+  marqueeStroke: '#3794ff',
+};
+
 // Swiss Engineering Drafting Paper Light (KiCad / technical schematic aesthetic)
 const LIGHT_PALETTE: Palette = {
   bg: '#f2f3f5',
@@ -352,7 +392,10 @@ function drawNode(
     : pal.leafFill;
   ctx.fill();
 
-  // Sharp solid border — NO shadowBlur glow
+  // Sharp solid border (dashed for vendor primitive / blackbox nodes) — NO shadowBlur glow
+  if (node.isBlackbox && !isSelected && !isHighlighted) {
+    ctx.setLineDash([4, 3]);
+  }
   ctx.lineWidth = isSelected ? 2 : isHighlighted ? 2.2 : isHovered ? 1.5 : 1;
   ctx.strokeStyle = isSelected
     ? pal.selectionStroke
@@ -360,10 +403,13 @@ function drawNode(
     ? pal.highlightStroke
     : customColor
     ? customColor
+    : node.isBlackbox
+    ? pal.pinParam
     : isContainer
     ? pal.containerBorder
     : pal.leafBorder;
   ctx.stroke();
+  ctx.setLineDash([]);
 
   // Flat 3px top accent rule for custom color
   if (customColor) {
@@ -419,10 +465,14 @@ function drawNode(
     });
 
     if (zoom >= 0.28) {
-      ctx.fillStyle = pal.subText;
+      ctx.fillStyle = node.isBlackbox ? pal.pinParam : pal.subText;
       ctx.font = '500 9.5px "JetBrains Mono", "Consolas", monospace';
       ctx.fillText(
-        node.isCollapsed ? `${node.moduleName} [collapsed]` : node.moduleName,
+        node.isBlackbox
+          ? `[PRIM] ${node.moduleName}`
+          : node.isCollapsed
+          ? `${node.moduleName} [collapsed]`
+          : node.moduleName,
         x + w / 2,
         firstLineY + node.wrappedTitle.length * lineHeight + 2
       );
@@ -716,7 +766,7 @@ export function renderCanvas(ctx: CanvasRenderingContext2D, data: RenderContextD
     dragState,
     marqueeRect,
   } = data;
-  const pal = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const pal = theme === 'dark' ? DARK_PALETTE : theme === 'vscode' ? VSCODE_PALETTE : LIGHT_PALETTE;
 
   ctx.save();
   ctx.fillStyle = pal.bg;
