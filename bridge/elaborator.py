@@ -35,7 +35,12 @@ def _direction_str(dir_val: Any) -> str:
 def _type_to_ir(t: Any) -> dict[str, Any]:
     """Recursively converts a pyslang Type into Elaborated Design IR v1 PortTypeRef."""
     try:
-        canonical = t.getCanonicalType() if hasattr(t, "getCanonicalType") else t
+        if hasattr(t, "canonicalType"):
+            canonical = t.canonicalType
+        elif hasattr(t, "getCanonicalType"):
+            canonical = t.getCanonicalType()
+        else:
+            canonical = t
     except Exception:
         canonical = t
 
@@ -220,6 +225,65 @@ def _format_expr_net_key(expr_str: str) -> str:
     return clean
 
 
+def _expr_to_net_name(expr: Any) -> str:
+    """Recursively converts a pyslang Expression into a canonical net name with resolved constant indices."""
+    if expr is None:
+        return ""
+    ek = str(getattr(expr, "kind", ""))
+
+    # Output port connections in slang are wrapped in AssignmentExpression (lhs = empty)
+    if ek == "ExpressionKind.Assignment":
+        return _expr_to_net_name(getattr(expr, "left", None))
+
+    if ek in ("ExpressionKind.NamedValue", "ExpressionKind.HierarchicalValue"):
+        sym = getattr(expr, "symbol", None)
+        if sym is not None and getattr(sym, "name", None):
+            return str(sym.name)
+
+    if ek == "ExpressionKind.ElementSelect":
+        base = _expr_to_net_name(getattr(expr, "value", None))
+        sel = getattr(expr, "selector", None)
+        idx_str = ""
+        if sel is not None:
+            try:
+                const_val = getattr(sel, "constant", None)
+                if const_val is not None:
+                    idx_str = str(const_val.value) if hasattr(const_val, "value") else str(const_val)
+            except Exception:
+                pass
+            if not idx_str and getattr(sel, "syntax", None) is not None:
+                idx_str = str(sel.syntax).strip()
+        if base:
+            return f"{base}[{idx_str}]"
+
+    if ek == "ExpressionKind.MemberAccess":
+        base = _expr_to_net_name(getattr(expr, "value", None))
+        mem = getattr(expr, "member", None)
+        mname = str(getattr(mem, "name", "")) if mem is not None else ""
+        if base and mname:
+            return f"{base}.{mname}"
+
+    if ek == "ExpressionKind.RangeSelect":
+        base = _expr_to_net_name(getattr(expr, "value", None))
+        left = getattr(expr, "left", None)
+        right = getattr(expr, "right", None)
+        try:
+            lv = getattr(left, "constant", left)
+            rv = getattr(right, "constant", right)
+            if base:
+                return f"{base}[{lv}:{rv}]"
+        except Exception:
+            pass
+
+    if ek == "ExpressionKind.Conversion":
+        return _expr_to_net_name(getattr(expr, "operand", None))
+
+    syn = getattr(expr, "syntax", None)
+    if syn is not None:
+        return str(syn)
+    return str(expr)
+
+
 def _collect_port_connections(
     inst: Any,
     inst_path: str,
@@ -228,9 +292,10 @@ def _collect_port_connections(
 ) -> None:
     if parent_path is None:
         return
-    try:
+    conns = getattr(inst, "portConnections", None)
+    if conns is None and hasattr(inst, "getPortConnections"):
         conns = inst.getPortConnections()
-    except Exception:
+    if not conns:
         return
 
     for pc in conns:
@@ -264,22 +329,17 @@ def _collect_port_connections(
                 if ir_t["kind"] in ("struct", "interface"):
                     type_name = str(ir_t.get("typeName") or ir_t.get("interfaceName"))
 
-        # Determine connected net expression string
-        expr_text = ""
-        try:
+        # Determine connected net expression string (pyslang 12 uses `.expression` property)
+        expr = getattr(pc, "expression", None)
+        if expr is None and hasattr(pc, "getExpression"):
             expr = pc.getExpression()
-            if expr is not None:
-                # For output assignments, slang wraps in AssignmentExpression
-                if hasattr(expr, "left") and str(getattr(expr, "kind", "")) == "ExpressionKind.Assignment":
-                    expr_text = str(expr.left.syntax) if expr.left.syntax is not None else str(expr.left)
-                else:
-                    expr_text = str(expr.syntax) if expr.syntax is not None else str(expr)
-        except Exception:
-            pass
+        expr_text = _expr_to_net_name(expr) if expr is not None else ""
 
         if not expr_text:
             try:
-                iface_conn = pc.getIfaceConn() if hasattr(pc, "getIfaceConn") else None
+                iface_conn = getattr(pc, "ifaceConn", None)
+                if iface_conn is None and hasattr(pc, "getIfaceConn"):
+                    iface_conn = pc.getIfaceConn()
                 if iface_conn is not None:
                     expr_text = str(getattr(iface_conn, "name", ""))
             except Exception:
@@ -426,24 +486,29 @@ def elaborate_to_ir(
     sources: dict[str, dict[str, str]] = {}
 
     bag = pyslang.Bag()
-    comp_opts = pyslang.CompilationOptions()
+    comp_opts_cls = getattr(pyslang, "CompilationOptions", None) or pyslang.ast.CompilationOptions
+    comp_cls = getattr(pyslang, "Compilation", None) or pyslang.ast.Compilation
+    pp_opts_cls = getattr(pyslang, "PreprocessorOptions", None) or pyslang.parsing.PreprocessorOptions
+    syntax_tree_cls = getattr(pyslang, "SyntaxTree", None) or pyslang.syntax.SyntaxTree
+
+    comp_opts = comp_opts_cls()
     if top_module:
         comp_opts.topModules = {top_module}
     if overrides:
         comp_opts.paramOverrides = [f"{k}={v}" for k, v in overrides.items()]
-    bag.set(comp_opts)
+    bag.compilationOptions = comp_opts
 
-    pp_opts = pyslang.PreprocessorOptions()
+    pp_opts = pp_opts_cls()
     if defines:
         pp_opts.predefines = [f"{k}={v}" for k, v in defines.items()]
-    bag.set(pp_opts)
+    bag.preprocessorOptions = pp_opts
 
     sm = pyslang.SourceManager()
     trees: list[Any] = []
 
     if sv_code is not None and sv_code.strip():
         virtual_name = "inline_input.sv"
-        trees.append(pyslang.SyntaxTree.fromText(sv_code, sm, virtual_name, "", bag))
+        trees.append(syntax_tree_cls.fromText(sv_code, sm, virtual_name, "", bag))
         sources[virtual_name] = {
             "path": virtual_name,
             "language": "systemverilog",
@@ -456,7 +521,7 @@ def elaborate_to_ir(
                 raise FileNotFoundError(f"SystemVerilog file not found: {fpath}")
             norm_path = str(p).replace("\\", "/")
             text = p.read_text(encoding="utf-8", errors="replace")
-            trees.append(pyslang.SyntaxTree.fromFile(str(p), sm, bag))
+            trees.append(syntax_tree_cls.fromFile(str(p), sm, bag))
             sources[norm_path] = {
                 "path": norm_path,
                 "language": "systemverilog" if p.suffix.lower() in (".sv", ".svh") else "verilog",
@@ -465,7 +530,7 @@ def elaborate_to_ir(
     else:
         raise ValueError("Provide either `files` or `sv_code` to elaborate.")
 
-    compilation = pyslang.Compilation(bag)
+    compilation = comp_cls(bag)
     for tree in trees:
         compilation.addSyntaxTree(tree)
 

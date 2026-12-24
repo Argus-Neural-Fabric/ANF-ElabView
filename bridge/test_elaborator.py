@@ -24,6 +24,13 @@ def test_elaborates_tiny_systolic_default():
     assert out_pkt["type"]["kind"] == "struct"
     assert len(out_pkt["type"]["fields"]) == 2
 
+    # Inter-PE nets resolved with generate-loop indices
+    net_names = {n["name"] for n in ir["nets"]}
+    assert "clk" in net_names
+    assert "rst_n" in net_names
+    assert "grid[0][1]" in net_names
+    assert "grid[0][2]" in net_names
+
 
 def test_elaborates_with_parameter_overrides():
     ir = elaborate_to_ir(
